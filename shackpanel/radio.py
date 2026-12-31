@@ -388,7 +388,8 @@ def usb_port(model, name=None):
                 turn += 1
                 log.info("trying %s", want)
         if not want:
-            raise Lost(f"{model} not found on USB")
+            raise Lost(f"no USB lead to an {model}. To use its network socket, close this and double-click "
+                       "ShackPanel add radio on the Desktop")
         s = serial.Serial()
         if sys.platform != "win32":
             s.exclusive = True
