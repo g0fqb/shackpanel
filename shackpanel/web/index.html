@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ShackPanel</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="rig" class="off">
+  <section class="left">
+    <div class="brand"><b id="model">&nbsp;</b><span>ShackPanel</span></div>
+    <div class="grid2" id="radios"></div>
+    <div class="lamp"><i id="lamp"></i><span id="status">Connecting</span></div>
+    <button id="sound" class="key wide">SOUND OFF</button>
+    <div class="grid2" id="listen"><button class="key" data-ch="0">HEAR MAIN</button><button class="key" data-ch="1">HEAR SUB</button></div>
+    <div class="knobs" id="knobs"></div>
+  </section>
+
+  <section class="screen">
+    <div class="top">
+      <canvas id="meter"></canvas>
+      <div class="vfo">
+        <div class="tags"><span id="tx">RX</span><span id="modetag">---</span><span id="filtag">FIL-</span><span id="tstag"></span></div>
+        <div id="freq" aria-label="Main frequency"></div>
+        <div id="sub"></div>
+      </div>
+    </div>
+    <canvas id="scope"></canvas>
+    <canvas id="fall"></canvas>
+    <div class="edges"><span id="lo"></span><span id="mid"></span><span id="hi"></span></div>
+    <div class="soft" id="soft"></div>
+    <div id="picker" hidden></div>
+    <div id="cover"><p id="why">Connecting to the shack program</p></div>
+  </section>
+
+  <section class="right">
+    <div class="grid3" id="bands"></div>
+    <div id="dial" role="slider" tabindex="0" aria-label="Tuning"><i></i></div>
+    <div class="grid3">
+      <button class="key" id="down" aria-label="Tune down">&#9664;</button><button class="key" id="ts">TS</button><button class="key" id="up" aria-label="Tune up">&#9654;</button>
+      <button class="key" id="entry">F-INP</button><button class="key" id="swap">MAIN/SUB</button><button class="key" id="lock">LOCK</button>
+    </div>
+  </section>
+
+  <section class="memory">
+    <div class="membar"><b>MEMORY</b><div id="banks"></div><button class="key" id="newbank">+ BANK</button><span></span>
+      <button class="key" id="editmem">EDIT</button><button class="key" id="store">STORE</button></div>
+    <div id="mems"></div>
+  </section>
+</main>
+<dialog id="dlg"><form method="dialog">
+  <h2 id="dlgtitle"></h2>
+  <label>Name<input id="dlgname" maxlength="40" autocomplete="off"></label>
+  <label id="dlgbankrow">Bank<select id="dlgbank"></select></label>
+  <label id="dlgnow" class="check"><input type="checkbox" id="dlgrestore"> <span></span></label>
+  <div class="dlgkeys"><button class="key" id="dlgdel" value="del" formnovalidate>DELETE</button><span></span><button class="key" value="cancel" formnovalidate>CANCEL</button><button class="key on" value="ok">SAVE</button></div>
+</form></dialog>
+<div id="toast" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>
