@@ -6,3 +6,4 @@ logs/
 /tools/
 *.png
 !docs/*.png
+/members*.json*
