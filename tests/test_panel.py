@@ -7,6 +7,7 @@ from shackpanel.demo import FakePort
 from shackpanel.memory import Memories
 from shackpanel.radio import CONTROLS, Radio
 from shackpanel.lan import LanPort
+from shackpanel.ports import Share, allowed
 from shackpanel.radio import Refused
 from tests.fake_lan import FakeLan
 from shackpanel.server import DEFAULTS, Hub, hash_password
@@ -195,6 +196,44 @@ class Lan(unittest.TestCase):
 
     def test_radio_vanishes(self):
         f = self.fake(); p = self.link(f).open(); f.stop = True; self.assertTrue(wait(lambda: p.error, 9)); self.assertRaises(Exception, p.read, 1)
+
+
+class Ports(unittest.TestCase):
+    """A program on a virtual port, with both ends pretend."""
+    class Pipe:
+        def __init__(self): self.inb, self.out, self.dsr = bytearray(), bytearray(), False
+        in_waiting = property(lambda s: len(s.inb))
+        def read(self, n):
+            if not self.inb: time.sleep(.005)
+            d = bytes(self.inb[:n]); del self.inb[:n]; return d
+        def write(self, d): self.out += d
+        def close(self): pass
+
+    def setUp(self):
+        self.fake, self.pipe = FakePort(), self.Pipe()
+        self.r = Radio("IC-7610", lambda: self.fake, lambda d: None, lambda *a: None); self.r.start()
+        self.s = Share("COM14", self.r, lambda name: self.pipe); self.s.start(); self.addCleanup(self.r.join, 3); self.addCleanup(self.r.stop); self.addCleanup(self.s.join, 3); self.addCleanup(self.s.stop)
+
+    def say(self, body):
+        self.pipe.out.clear(); self.pipe.inb += civ.frame(0x98, body)
+        self.assertTrue(wait(lambda: self.pipe.out.endswith(b"\xfd"), 9)); return civ.take_frames(self.pipe.out)[0]
+
+    def test_wakes_radio_reads_and_sets(self):
+        self.assertFalse(self.r.state["online"])
+        self.assertEqual(self.say(b"\x03"), (0xE0, 0x98, b"\x03" + civ.freq_bytes(14_236_000)))
+        self.assertEqual(self.say(b"\x25\x00" + civ.freq_bytes(7_074_000))[2], b"\xfb"); self.assertTrue(wait(lambda: self.r.state["freq"] == 7_074_000))
+        t = time.time(); [self.say(b"\x03") for _ in range(20)]; self.assertLess(time.time() - t, 3)
+
+    def test_nothing_that_transmits_gets_through(self):
+        self.say(b"\x03")
+        for b in (b"\x1c\x00\x01", b"\x1c\x01\x02", b"\x17CQ", b"\x18\x00", b"\x18\x01", b"\x28\x00\x01", b"\x1a\x05\x00\x01\x01", b"\x14\x0a\x02\x55", b"\x16\x46\x01", b"\x1c\x02\x01"):
+            self.assertEqual(self.say(b)[2], b"\xfa", b.hex()); self.assertNotIn(b, self.fake.sent)
+        self.assertEqual(self.say(b"\x1c\x00\x00")[2], b"\xfb"); self.assertNotIn(b"\x1c\x00\x00", self.fake.sent)
+        two = {bytes([a, b]) + x for a in range(256) for b in range(256) for x in (b"", b"\x01", b"\x00\x01", b"\x01\x01\x01")}
+        ok = {b for b in two if allowed(b)}; self.assertFalse([b for b in ok if b[0] in (0x17, 0x18, 0x28, 0x08, 0x09, 0x0A, 0x0B, 0x0E, 0x13, 0x27)]); self.assertEqual({b for b in ok if b[0] == 0x1C}, {bytes([0x1C, n]) for n in range(4)})
+
+    def test_no_changes_while_transmitting(self):
+        self.say(b"\x03"); self.fake.tx = 1; self.assertEqual(self.say(b"\x05" + civ.freq_bytes(7_000_000))[2], b"\xfa"); self.assertEqual(self.fake.freq[0], 14_236_000)
 
 
 class Web(unittest.IsolatedAsyncioTestCase):

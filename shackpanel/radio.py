@@ -1,13 +1,16 @@
 """Owns the CI-V port. RECEIVE ONLY: nothing here can key the transmitter.
 
-Every command sent is built in this file from READS or _build(); there is no way for a
-client to pass raw CI-V through, and the PTT command (1C 00) is only ever read.
+Every command a panel can cause is built in this file, from CONTROLS or _build(). Programs on a virtual port
+(ports.py) may only pass commands on its list. The PTT command (1C 00) is only ever read.
 """
 import logging
 import sys
 import threading
 import time
 from collections import deque
+
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as TooSlow
 
 from . import civ
 from .models import MODELS
@@ -71,7 +74,7 @@ class Radio(threading.Thread):
         self.addr = self.m["addr"]
         self.open_port, self.on_state, self.on_scope = open_port, on_state, on_scope
         self.state = {"model": model, "online": False}
-        self.pending = {}
+        self.pending, self.requests = {}, deque()
         self.lock = threading.Lock()
         self.wake = threading.Event()
         self.stopping = self.hold = False
@@ -93,9 +96,41 @@ class Radio(threading.Thread):
             self.pending[name] = value
         self.wake.set()
 
+    def request(self, body, change, timeout=3):
+        """For ports.py: passes on one command it has approved. Returns the radio's reply, or None."""
+        if not self.state["online"]:
+            return None
+        f = Future()
+        self.requests.append((body, change, f))
+        try:
+            return f.result(timeout)
+        except TooSlow:
+            f.cancel()
+            return None
+
+    def _requests(self):
+        while self.requests:
+            body, change, f = self.requests.popleft()
+            if not f.set_running_or_notify_cancel():
+                continue
+            try:
+                if change:
+                    self._read("tx")
+                    if self.state.get("tx"):
+                        f.set_result(b"\xfa")
+                        continue
+                f.set_result(self.ask(body))
+            except BaseException:
+                f.set_result(None)
+                raise
+            if change:
+                for what in ("freq", "mode", "subfreq", "submode"):
+                    self._read(what)
+
     def use(self, n):
         """A panel opened (+1) or closed (-1). With none open the port is freed for other programs."""
-        self.users += n
+        with self.lock:
+            self.users += n
         self.idle_since = time.monotonic()
         self.wake.set()
 
@@ -151,7 +186,7 @@ class Radio(threading.Thread):
             self._fill()
             while self.frames:
                 self._unasked(self.frames.popleft()[1])
-            if time.monotonic() >= end:
+            if time.monotonic() >= end or (wait and self.requests):
                 return
 
     def _unasked(self, body):
@@ -325,6 +360,7 @@ class Radio(threading.Thread):
                         name = next(iter(self.pending))
                         value = self.pending.pop(name)
                     self._apply(name, value)
+                self._requests()
                 what = ("smeter", slow[(n // 2) % len(slow)], "freq", slow[(n // 2) % len(slow)])[n % 4]
                 n += 1
                 if what in self.absent:
@@ -332,6 +368,8 @@ class Radio(threading.Thread):
                 self._read(what)
                 self._idle(0.02)
         finally:
+            while self.requests:
+                self.requests.popleft()[2].cancel()
             if scope_ok and before != b"\x27\x11\x01":
                 try:
                     self.ask(b"\x27\x11\x00")   # leave the radio as we found it

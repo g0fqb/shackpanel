@@ -68,6 +68,16 @@ use it at home or through a VPN, not directly over the internet.
 
 **To remove it,** delete the ShackPanel folder in your home folder and the icons on the Desktop.
 
+## Using WSJT-X, JTDX or a logger at the same time (Windows)
+
+Several programs can share the radio through virtual COM ports.
+
+1. You need pairs of virtual COM ports, made by the free com0com program. [ShackPorts](https://github.com/g0fqb/ShackPorts) can set them up.
+2. On the **Radios** page press **Edit** on your radio, and tick one port for each program, such as COM14.
+3. In the other program choose your radio's model and that port. The speed does not matter.
+
+ShackPanel must be running. Anything that would transmit is refused in this version.
+
 ## Trying it out for us
 
 This is an early version and reports are welcome, good or bad. Please say which radio, Mac or Windows, network or USB,
@@ -80,7 +90,8 @@ and what any message on the screen said. Use the [Issues](https://github.com/g0f
 **Not there yet**
 
 - Transmit.
-- WSJT-X, FreeDV and other data programs: they cannot get the radio's sound or frequency from ShackPanel yet.
+- Data programs such as WSJT-X can follow the radio (below), but cannot transmit. For a radio on the network they also
+  have no sound yet; for a radio on a USB lead they use its own sound device as usual.
 - MAIN and SUB as two full receivers, separate logins for different people, and a Raspberry Pi version.
 
 ## For developers

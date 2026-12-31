@@ -52,3 +52,4 @@ body.setup{display:block;padding:24px 16px;font-size:16px;line-height:1.4}.setup
 .setup h1{font-size:24px;margin:8px 0}.dim{color:var(--dim)}.setup .key{min-height:42px;padding:4px 14px}.key:disabled{opacity:.5}
 .radio{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 14px;margin-bottom:8px;background:#1e2023;border:1px solid #3a3d41;border-radius:10px}.radio div{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}.radio b,.radio small{display:block}.radio small{color:var(--dim)}
 #result{min-height:1.4em;margin:4px 0 12px}#result.good{color:var(--green)}#result.bad{color:#ff8a80}
+fieldset{border:1px solid #444;border-radius:6px;margin:0 0 12px;padding:8px 12px;color:var(--dim)}fieldset p{margin:4px 0}#portlist{display:flex;flex-wrap:wrap;gap:4px 16px}dialog .tick{margin:4px 0;color:var(--ink)}.tick input{width:18px;height:18px;vertical-align:-3px}

@@ -13,6 +13,7 @@ import re
 import secrets
 import signal
 import struct
+import sys
 import threading
 import webbrowser
 from logging.handlers import RotatingFileHandler
@@ -25,12 +26,14 @@ from .audio import RATE, Audio
 from .lan import LanPort
 from .memory import Memories
 from .models import MODELS
+from .ports import Share, pairs
 from .radio import SPANS, Radio, find_usb, usb_port
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = Path(__file__).resolve().parent / "web"
 LOCAL = {"localhost", "127.0.0.1"}
 # a radio may also have "port" and "audio", for when they cannot be found automatically,
+# "share" lists the virtual COM ports other programs use to reach it,
 # or "host", "user" and "password" to use its network socket instead of USB, and a "name" for its button
 DEFAULTS = dict(radios=[{"model": "IC-7610"}, {"model": "IC-9700"}], listen="127.0.0.1", web_port=8610, password_hash="")
 STOP_KEY = ROOT / "logs" / "stop.key"
@@ -93,13 +96,18 @@ def lan_port(cfg, on_audio, on_status):
                    MODELS[cfg["model"]]["receivers"] == 2, on_audio, on_status)
 
 
-def checked_radio(d, kept):
+def checked_radio(d, kept, free=()):
     """A radio's details from the Radios page, made safe to save. `kept` is what is saved for it already."""
     text = lambda k, n: " ".join(str(d.get(k) or "").split())[:n]           # noqa: E731
     model = d.get("model")
     if model not in MODELS:
         raise ValueError("choose which radio it is")
     new = {"name": text("name", 24) or model, "model": model}
+    share = [str(p) for p in d.get("share") or []]
+    if share:
+        if bad := [p for p in share if p not in free]:
+            raise ValueError(f"{bad[0]} is not available")
+        new["share"] = share
     if "host" not in d:                     # by USB: keep any port or sound device set by hand
         return new | {k: kept[k] for k in ("port", "audio") if k in kept and kept.get("model") == model}
     host = text("host", 200).split("://")[-1].strip("/")
@@ -135,13 +143,20 @@ class Rig:
         self.audio_state = {"audio": False, "audioproblem": ""}
         self.audio = Audio(cfg.get("audio") or MODELS[self.model]["audio"], self.radio.wanted,
                            self.on_audio, self.on_audio_status) if audio else None
+        self.shares = [Share(p, self.radio) for p in cfg.get("share", [])]
 
     def start(self):
         self.radio.start()
         if self.audio:
             self.audio.start()
+        for s in self.shares:
+            s.start()
 
     async def close(self):
+        for s in self.shares:
+            s.stop()
+        for s in self.shares:
+            await asyncio.to_thread(s.join, 4)
         self.radio.stop()
         if self.audio:
             self.audio.stopping = True
@@ -203,8 +218,8 @@ class Hub:
     def radio_list(self, req):
         def address(c):
             return c["host"] + (f":{c['control_port']}" if "control_port" in c else "")
-        return web.json_response({"local": req.remote in ("127.0.0.1", "::1"), "models": list(MODELS), "radios": [
-            {"name": name, "model": r.model, "host": address(r.cfg) if r.cfg.get("host") else "", "user": r.cfg.get("user", ""),
+        return web.json_response({"local": req.remote in ("127.0.0.1", "::1"), "models": list(MODELS), "pairs": list(pairs()), "windows": sys.platform == "win32", "radios": [
+            {"name": name, "share": {s.theirs: s.status() for s in r.shares}, "model": r.model, "host": address(r.cfg) if r.cfg.get("host") else "", "user": r.cfg.get("user", ""),
              "has_password": bool(r.cfg.get("password"))} for name, r in self.rigs.items()]})
 
     async def radios_get(self, req):
@@ -224,7 +239,9 @@ class Hub:
                 if d["op"] == "remove":
                     await self.change_radio(old, None)
                     return self.radio_list(req)
-                new = checked_radio(d["radio"], self.rigs[old].cfg if old else {})
+                taken = [p for n, r in self.rigs.items() if n != old for p in r.cfg.get("share", [])]
+                free = [p for p in pairs() if p not in taken]
+                new = checked_radio(d["radio"], self.rigs[old].cfg if old else {}, free)
                 if d["op"] == "test":
                     return web.json_response({"result": await self.test_radio(new)})
                 if new["name"] != old and new["name"] in self.rigs:

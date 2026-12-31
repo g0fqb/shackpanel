@@ -22,6 +22,8 @@ function show(d) {
   $("list").replaceChildren(...d.radios.map(r => {
     const row = document.createElement("div"), text = document.createElement("div"); row.className = "radio";
     text.append(line("b", r.name), line("small", r.model + ", " + (r.host ? "network, " + r.host : "USB lead")));
+    const ports = Object.entries(r.share || {}).map(([p, s]) => p + " " + s).join(", ");
+    if (ports) text.append(line("small", "Other programs: " + ports));
     row.append(text, button("OPEN", () => { localStorage.radio = r.name; location.href = "/"; }));
     if (d.local) {
       row.append(button("EDIT", () => edit(r)));
@@ -48,10 +50,18 @@ function edit(r) {
   $("model").value = r ? r.model : info.models[0]; $("how").value = !r || r.host ? "net" : "usb";
   $("host").value = r?.host || ""; $("user").value = r?.user || ""; $("password").value = ""; $("name").value = r?.name || "";
   $("password").placeholder = r?.has_password ? "saved, leave empty to keep it" : "";
+  const others = Object.fromEntries(info.radios.filter(x => x !== r).flatMap(x => Object.keys(x.share || {}).map(p => [p, x.name])));
+  $("portlist").replaceChildren(...info.pairs.map(p => {
+    const l = document.createElement("label"), c = Object.assign(document.createElement("input"), { type: "checkbox", value: p, checked: !!r?.share?.[p], disabled: !!others[p] });
+    l.className = "tick"; l.append(c, " " + p + (others[p] ? " (used for " + others[p] + ")" : "")); return l;
+  }));
+  $("ports").hidden = !info.windows;
+  $("porthelp").textContent = info.pairs.length ? "Tick one port for each program, then choose that port and this radio in WSJT-X, JTDX or your logger. They cannot transmit yet."
+    : "This needs virtual COM ports, made with the free com0com program. ShackPorts can set them up.";
   $("net").hidden = $("how").value !== "net"; say(""); suggest(); $("dlg").showModal();
 }
 async function submit(op) {
-  const net = $("how").value === "net", radio = { model: $("model").value, name: $("name").value };
+  const net = $("how").value === "net", radio = { model: $("model").value, name: $("name").value, share: [...$("portlist").querySelectorAll("input:checked")].map(c => c.value) };
   if (net) Object.assign(radio, { host: $("host").value, user: $("user").value, password: $("password").value });
   for (const id of ["test", "save"]) $(id).disabled = true;
   say(op === "test" ? "Trying it. This can take up to half a minute..." : "Saving...");
@@ -68,4 +78,5 @@ $("name").oninput = () => named = true;
 $("test").onclick = () => submit("test");
 $("cancel").onclick = () => $("dlg").close();
 $("form").onsubmit = e => { e.preventDefault(); submit("save"); };
+setInterval(async () => { if (info?.radios.some(r => Object.keys(r.share || {}).length) && !$("dlg").open && ![...document.querySelectorAll(".radio button")].some(b => b.textContent === "SURE?")) try { show(await call()); } catch {} }, 4000);
 call().then(show).catch(e => $("note").textContent = e.message);
