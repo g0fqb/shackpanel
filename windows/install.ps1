@@ -1,0 +1,53 @@
+# Puts ShackPanel in your user folder with its own private Python, and icons on the Desktop.
+# Nothing else on the PC is changed. To remove it, delete the ShackPanel folder and the icons.
+& {
+    $ErrorActionPreference = 'Stop'
+    $ProgressPreference = 'SilentlyContinue'
+    $zip = if ($env:SHACKPANEL_ZIP) { $env:SHACKPANEL_ZIP } else { 'https://github.com/g0fqb/shackpanel/archive/refs/heads/main.zip' }
+    $to = if ($env:SHACKPANEL_TO) { $env:SHACKPANEL_TO } else { Join-Path $env:USERPROFILE 'ShackPanel' }
+    $desk = if ($env:SHACKPANEL_DESK) { $env:SHACKPANEL_DESK } else { [Environment]::GetFolderPath('Desktop') }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072
+
+    $tmp = Join-Path $env:TEMP ('shackpanel-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force $tmp, $to, "$to\tools" | Out-Null
+    try {
+        Write-Host 'Fetching ShackPanel...'
+        Invoke-WebRequest $zip -OutFile "$tmp\s.zip" -UseBasicParsing
+        Expand-Archive "$tmp\s.zip" $tmp
+        $src = (Get-ChildItem $tmp -Directory | Select-Object -First 1).FullName
+        if (Test-Path "$to\shackpanel") { Remove-Item "$to\shackpanel" -Recurse -Force }
+        Copy-Item "$src\shackpanel" $to -Recurse
+        Copy-Item "$src\requirements.txt", "$src\*.cmd", "$src\LICENSE", "$src\THIRD_PARTY.md" $to -Force
+
+        $env:UV_UNMANAGED_INSTALL = "$to\tools"
+        $env:UV_PYTHON_INSTALL_DIR = "$to\tools\python"
+        $env:UV_CACHE_DIR = "$to\tools\cache"
+        if (-not (Test-Path "$to\tools\uv.exe")) {
+            Write-Host 'Fetching the Python installer (uv, from astral.sh)...'
+            Invoke-WebRequest 'https://astral.sh/uv/install.ps1' -OutFile "$tmp\uv.ps1" -UseBasicParsing
+            powershell -NoProfile -ExecutionPolicy Bypass -File "$tmp\uv.ps1" | Out-Null
+        }
+        Write-Host 'Setting up Python. This takes a minute or two the first time...'
+        $py = "$to\.venv\Scripts\python.exe"
+        if (-not (Test-Path $py)) { & "$to\tools\uv.exe" venv -q --python 3.12 --python-preference only-managed "$to\.venv" }
+        if ($LASTEXITCODE) { throw 'Python could not be set up' }
+        & "$to\tools\uv.exe" pip install -q --python $py --only-binary :all: -r "$to\requirements.txt"
+        if ($LASTEXITCODE) { throw 'some parts could not be fetched' }
+        Push-Location $to
+        try { & $py -c "import serial, sounddevice, numpy, aiohttp, shackpanel.server; print('Program check: OK')" } finally { Pop-Location }
+        if ($LASTEXITCODE) { throw 'the program check failed' }
+
+        $shell = New-Object -ComObject WScript.Shell
+        foreach ($i in @(@('ShackPanel', 'ShackPanel.cmd'), @('ShackPanel add radio', 'AddRadio.cmd'), @('ShackPanel password', 'SetPassword.cmd'))) {
+            $l = $shell.CreateShortcut("$desk\$($i[0]).lnk")
+            $l.TargetPath = "$to\$($i[1])"
+            $l.WorkingDirectory = $to
+            $l.Save()
+        }
+        Write-Host "`nDone. Double-click ""ShackPanel add radio"" on the Desktop to set up a radio on the network, then ShackPanel."
+    } catch {
+        Write-Host "`nIt did not finish: $_" -ForegroundColor Red
+    } finally {
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}

@@ -36,5 +36,11 @@ cat > "$ADD" <<'X'
 cd "$HOME/ShackPanel" && .venv/bin/python -m shackpanel --add-radio
 X
 chmod +x "$ADD"
+PASS="$HOME/Desktop/ShackPanel password.command"
+cat > "$PASS" <<'X'
+#!/bin/bash
+cd "$HOME/ShackPanel" && .venv/bin/python -m shackpanel --set-password
+X
+chmod +x "$PASS"
 echo
 echo "Done. Double-click \"ShackPanel add radio\" on the Desktop to set up a radio on the network, then ShackPanel."

@@ -13,49 +13,70 @@ Tuning, waterfall, sound, memory banks and the everyday receive controls, on a P
 | IC-9700 | Working (waterfall not yet tried) | New, tested so far only against a pretend radio |
 | IC-7300MK2 | Not yet tried on a real one | Not yet tried on a real one |
 
-## Windows
+## Install on a Mac
 
-Needs [Python 3.11 or newer](https://www.python.org/downloads/). In the ShackPanel folder:
-
-    py -m venv .venv
-    .venv\Scripts\python -m pip install -r requirements.txt
-
-Then double-click `ShackPanel.cmd`. The panel opens at http://localhost:8610. Close the black window to stop.
-Add `--demo` (`.venv\Scripts\python -m shackpanel --demo`) to try it with a pretend radio.
-
-## Mac
-
-There is nothing to download first.
+You need nothing beforehand, and there is nothing to download from this page.
 
 1. Open **Terminal**: press Cmd and Space together, type `terminal`, press Return.
 2. Copy this whole line, paste it into Terminal and press Return:
 
        curl -L https://github.com/g0fqb/shackpanel/archive/refs/heads/main.tar.gz | tar xz -C /tmp && bash /tmp/shackpanel-main/mac/install.sh
 
-3. Wait for **Done**, a minute or two the first time. There are now two new icons on the Desktop.
-4. Double-click **ShackPanel add radio** and answer its questions to set up a radio on the network.
-5. Double-click **ShackPanel**. The panel opens in your browser. Keep the Terminal window open while you use it.
+3. Wait for **Done**. It takes a minute or two the first time. New **ShackPanel** icons appear on the Desktop.
 
-To update later, do steps 1 to 3 again. Your radios and memories are kept.
+## Install on Windows
 
-## Connecting a radio
+You need nothing beforehand, and there is nothing to download from this page.
 
-- **USB:** found automatically. Close other programs that use the radio's COM port first. For a waterfall, set the
-  radio's *CI-V USB Baud Rate* to Auto.
-- **Network socket:** on the radio, turn on *Network Control* and set a network user and password. Then run
-  `AddRadio.cmd` (Windows) or *ShackPanel add radio* (Mac). The password is kept in `config.json` on that computer, unencrypted.
+1. Open **PowerShell**: press the Windows key, type `powershell`, press Enter.
+2. Copy this whole line, paste it into PowerShell and press Enter:
 
-## Opening the panel from other devices
+       irm https://raw.githubusercontent.com/g0fqb/shackpanel/main/windows/install.ps1 | iex
 
-Run `SetPassword.cmd`. Until then the panel only answers the computer it runs on. The link is plain HTTP, so use it
-on your own network or through a VPN, not directly on the internet.
+3. Wait for **Done**. It takes a minute or two the first time. New **ShackPanel** icons appear on the Desktop.
+
+## Set up your radio
+
+**Through the radio's network socket**
+
+1. On the radio, in its network settings, turn on *Network Control* and set a network user and password.
+   Note the radio's IP address, shown in the same menus.
+2. Close any other remote program, such as wfview. The radio may only accept one at a time.
+3. On the computer, double-click **ShackPanel add radio** on the Desktop and answer its questions.
+   Nothing shows while you type the password. That is normal.
+4. It tries the radio straight away and tells you whether it worked.
+
+The password is kept in the ShackPanel folder on that computer, unencrypted.
+
+**Through a USB lead**
+
+There is nothing to set up: plug it in and ShackPanel finds it. Close other programs that control the radio first.
+For a waterfall, set the radio's *CI-V USB Baud Rate* to Auto.
+
+## Use it
+
+Double-click **ShackPanel** on the Desktop. The panel opens in your browser.
+Keep the other window that appears open while you use it; closing that window stops ShackPanel.
+
+**From your phone, tablet or another computer:** double-click **ShackPanel password** and choose a password, then start
+ShackPanel again. Its window shows the address to type into the other device's browser. The link is not encrypted, so
+use it at home or through a VPN, not directly over the internet.
+
+**To update,** close ShackPanel and repeat the install steps. Your radios and memories are kept.
+
+**To remove it,** delete the ShackPanel folder in your home folder and the icons on the Desktop.
 
 ## Planned
 
 Setup page with named users, proper MAIN and SUB, Raspberry Pi version, transmit, and sharing COM ports and sound with other PCs.
 
-## Tests
+## For developers
 
-    .venv\Scripts\python -m unittest tests.test_panel
+With Python 3.11 or newer, from a clone of this repository:
+
+    python -m venv .venv
+    .venv/bin/python -m pip install -r requirements.txt     (Windows: .venv\Scripts\python)
+    .venv/bin/python -m shackpanel --demo                   a pretend radio, no hardware needed
+    .venv/bin/python -m unittest tests.test_panel
 
 MIT licence. The network link builds on packet layouts documented by icom-lan: see [THIRD_PARTY.md](THIRD_PARTY.md).
