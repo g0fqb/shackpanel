@@ -30,12 +30,7 @@ KEEP=""; command -v caffeinate >/dev/null && KEEP="caffeinate -i"
 exec $KEEP .venv/bin/python -m shackpanel --open "$@"
 X
 chmod +x "$ICON"
-ADD="$HOME/Desktop/ShackPanel add radio.command"
-cat > "$ADD" <<'X'
-#!/bin/bash
-cd "$HOME/ShackPanel" && .venv/bin/python -m shackpanel --add-radio
-X
-chmod +x "$ADD"
+rm -f "$HOME/Desktop/ShackPanel add radio.command"      # from version 0.5; now a page in the panel
 PASS="$HOME/Desktop/ShackPanel password.command"
 cat > "$PASS" <<'X'
 #!/bin/bash
@@ -43,4 +38,4 @@ cd "$HOME/ShackPanel" && .venv/bin/python -m shackpanel --set-password
 X
 chmod +x "$PASS"
 echo
-echo "Done. Double-click \"ShackPanel add radio\" on the Desktop to set up a radio on the network, then ShackPanel."
+echo "Done. Double-click ShackPanel on the Desktop. Press RADIOS in it to add, change or remove a radio."

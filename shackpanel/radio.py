@@ -74,7 +74,7 @@ class Radio(threading.Thread):
         self.pending = {}
         self.lock = threading.Lock()
         self.wake = threading.Event()
-        self.stopping = False
+        self.stopping = self.hold = False
         self.port = None
         self.users, self.idle_since = 0, -1e9
 
@@ -100,7 +100,7 @@ class Radio(threading.Thread):
         self.wake.set()
 
     def wanted(self):
-        return not self.stopping and (self.users > 0 or time.monotonic() - self.idle_since < LINGER)
+        return not self.stopping and not self.hold and (self.users > 0 or time.monotonic() - self.idle_since < LINGER)
 
     def stop(self):
         self.stopping = True
@@ -388,8 +388,7 @@ def usb_port(model, name=None):
                 turn += 1
                 log.info("trying %s", want)
         if not want:
-            raise Lost(f"no USB lead to an {model}. To use its network socket, close this and double-click "
-                       "ShackPanel add radio on the Desktop")
+            raise Lost(f"no USB lead to an {model}. To use its network socket instead, press RADIOS")
         s = serial.Serial()
         if sys.platform != "win32":
             s.exclusive = True

@@ -147,7 +147,7 @@ class LanPort:
 
     def __init__(self, host, port, user, password, stereo, on_audio, on_status):
         self.host, self.port, self.user, self.password = host, port, user, password
-        self.where = "over the network"
+        self.where, self.name = "over the network", ""
         self.codec = PCM_STEREO if stereo else PCM_MONO
         self.on_audio, self.on_status = on_audio, on_status
         self.inbox, self.cond, self.error = bytearray(), threading.Condition(), None
@@ -205,6 +205,7 @@ class LanPort:
         self._token(0x02)
         if not self._until(lambda: self.info, 3):
             raise Lost("the radio did not describe itself")
+        self.name = self.info[0x40:0x60].split(b"\0")[0].decode("ascii", "replace").strip()
         busy = struct.unpack_from("<I", self.info, 0x60)[0]
         who = self.info[0x64:0x74].split(b"\0")[0].decode("ascii", "replace").strip()
         if busy and who != WHO:

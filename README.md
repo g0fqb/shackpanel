@@ -42,15 +42,17 @@ You need nothing beforehand, and there is nothing to download from this page.
 1. On the radio, in its network settings, turn on *Network Control* and set a network user and password.
    Note the radio's IP address, shown in the same menus.
 2. Close any other remote program, such as wfview. The radio may only accept one at a time.
-3. On the computer, double-click **ShackPanel add radio** on the Desktop and answer its questions.
-   Nothing shows while you type the password. That is normal.
-4. It tries the radio straight away and tells you whether it worked.
+3. On the computer, double-click **ShackPanel** on the Desktop. The first time, it opens the **Radios** page.
+   Later, press **RADIOS** in the panel to get back to it.
+4. Press **Add a radio** and fill in the form. **Test** tells you whether it works. Then press **Save**.
+
+You can edit or remove a radio on the same page.
 
 The password is kept in the ShackPanel folder on that computer, unencrypted.
 
 **Through a USB lead**
 
-There is nothing to set up: plug it in and ShackPanel finds it. Close other programs that control the radio first.
+Add it on the same **Radios** page, choosing *USB lead*. There is no address or password. Close other programs that control the radio first.
 For a waterfall, set the radio's *CI-V USB Baud Rate* to Auto.
 
 ## Use it

@@ -198,6 +198,39 @@ class Lan(unittest.TestCase):
 
 
 class Web(unittest.IsolatedAsyncioTestCase):
+    async def test_radios_page(self):
+        import tempfile, pathlib
+        f = pathlib.Path(tempfile.mkdtemp()) / "config.json"; f.write_text('{"web_port": 8610, "password_hash": "", "radios": []}')
+        c = TestClient(TestServer(Hub({**DEFAULTS, "radios": []}, FakePort, audio=False, path=f).app())); await c.start_server(); self.addAsyncCleanup(c.close); o = f"http://{c.server.host}:{c.server.port}"
+        self.assertTrue(str((await c.get("/")).url).endswith("/setup")); self.assertEqual((await c.get("/ws", headers={"Origin": o})).status, 404)
+        async def do(op, old=None, **radio): return await (await c.post("/api/radios", json={"op": op, "old": old, "radio": radio}, headers={"Origin": o})).json()
+        net = dict(model="IC-7610", name="Shack", host="192.168.1.5", user="me", password="topsecret")
+        saved = lambda: json.loads(f.read_text())
+        for bad in ({"host": "192.168.1"}, {"host": "192.168.1.500"}, {"host": "a b"}, {"host": ""}, {"password": ""}, {"model": "X"}, {"host": "10.0.0.1:x"}): self.assertIn("error", await do("save", **{**net, **bad}), bad)
+        self.assertEqual(saved()["radios"], [])
+        d = await do("save", **net); self.assertNotIn("topsecret", json.dumps(d)); self.assertEqual((d["radios"][0]["name"], saved()["web_port"]), ("Shack", 8610))
+        self.assertIn("error", await do("save", **net)); await do("save", model="IC-9700", name="Two")
+        ws = await c.ws_connect("/ws?radio=Shack", headers={"Origin": o}); self.assertEqual(json.loads((await ws.receive()).data)["model"], "Shack")
+        d = await do("save", "Shack", **{**net, "name": "Home", "host": "192.168.1.6:50011", "password": ""}); self.assertEqual([r["name"] for r in d["radios"]], ["Home", "Two"])
+        self.assertEqual({k: saved()["radios"][0][k] for k in ("host", "password", "control_port")}, {"host": "192.168.1.6", "password": "topsecret", "control_port": 50011}); self.assertEqual(d["radios"][0]["host"], "192.168.1.6:50011")
+        async with asyncio.timeout(3):
+            while not (await ws.receive()).type.name.startswith("CLOS"): pass
+        self.assertIn("error", await do("remove", "Shack")); await do("remove", "Home"); d = await do("remove", "Two"); self.assertEqual((d["radios"], saved()["radios"]), ([], []))
+        for h in ({}, {"Origin": "http://evil.example"}): self.assertEqual((await c.post("/api/radios", json={"op": "remove", "old": "x"}, headers=h)).status, 403)
+        with unittest.mock.patch("aiohttp.web.BaseRequest.remote", "192.168.1.77"):
+            self.assertEqual((await c.post("/api/radios", json={}, headers={"Origin": o})).status, 403); self.assertFalse((await (await c.get("/api/radios")).json())["local"])
+
+    async def test_test_button_over_network(self):
+        fake = FakeLan(); fake.start(); self.addCleanup(fake.close); r = dict(name="A", model="IC-7610", host="127.0.0.1", user="me", password="secret", control_port=fake.base)
+        c = TestClient(TestServer(Hub({**DEFAULTS, "radios": [r]}, audio=False).app())); await c.start_server(); self.addAsyncCleanup(c.close); o = f"http://{c.server.host}:{c.server.port}"
+        ws = await c.ws_connect("/ws", headers={"Origin": o})
+        async def online():
+            async with asyncio.timeout(15):
+                while not (isinstance((m := await ws.receive()).data, str) and json.loads(m.data).get("online")): pass
+        await online()
+        async def test(**k): return await (await c.post("/api/radios", json={"op": "test", "old": "A", "radio": {**r, "host": f"127.0.0.1:{fake.base}", "password": "", **k}}, headers={"Origin": o})).json()
+        self.assertIn("calls itself IC-7610", (await test())["result"]); self.assertIn("username or password", (await test(password="nope"))["error"]); await online()
+
     async def test_same_model_twice(self):
         c, o = await self.client(radios=[{"model": "IC-7610", "name": "Home", "host": "x", "user": "u", "password": "topsecret"}, {"model": "IC-7610"}])
         h = (await (await c.ws_connect("/ws", headers={"Origin": o})).receive()).data; self.assertEqual((json.loads(h)["model"], list(json.loads(h)["radios"])), ("Home", ["Home", "IC-7610"])); self.assertNotIn("topsecret", h)

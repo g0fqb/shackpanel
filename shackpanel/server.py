@@ -5,8 +5,11 @@ import base64
 import getpass
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
+import os
+import re
 import secrets
 import signal
 import struct
@@ -22,7 +25,7 @@ from .audio import RATE, Audio
 from .lan import LanPort
 from .memory import Memories
 from .models import MODELS
-from .radio import SPANS, Radio, usb_port
+from .radio import SPANS, Radio, find_usb, usb_port
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = Path(__file__).resolve().parent / "web"
@@ -90,45 +93,41 @@ def lan_port(cfg, on_audio, on_status):
                    MODELS[cfg["model"]]["receivers"] == 2, on_audio, on_status)
 
 
-def add_radio(path):
-    """Asks for a radio's network details in the window, tries them, and saves them."""
-    print("Connect to a radio through its network socket.")
-    print("The radio needs Network Control switched on, with a network user and password set in its menus.\n")
-    names = list(MODELS)
-    for i, m in enumerate(names, 1):
-        print(f"  {i}  {m}")
-    while (n := input("Which radio? Type its number: ").strip()) not in [str(i + 1) for i in range(len(names))]:
-        pass
-    model = names[int(n) - 1]
-    label = input(f"Name for its button [{model} network]: ").strip()[:24] or f"{model} network"
-    host = input("Its address, such as 192.168.1.50: ").strip()
-    user = input("Network username: ").strip()
-    print("Nothing shows on the screen while you type the password.")
-    entry = {"name": label, "model": model, "host": host, "user": user, "password": getpass.getpass("Network password: ")}
-    print("\nTrying it (receive only)...")
-    port = lan_port(entry, lambda pcm: None, lambda ok, why: None)
-    try:
-        port.open()
-        print("Connected, and the radio accepted the login.")
-    except Exception as e:
-        print(f"It did not work: {e}")
-        if input("Save it anyway? y or n: ").strip().lower() != "y":
-            return
-    finally:
-        port.close()
-    cfg = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
-    radios = cfg.get("radios", DEFAULTS["radios"])
-    cfg["radios"] = [entry] + [r for r in radios if r.get("name", r["model"]) != label]
-    path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
-    path.chmod(0o600)                       # it holds the radio's password
-    print(f"Saved as \"{label}\". Start ShackPanel again to see it.")
+def checked_radio(d, kept):
+    """A radio's details from the Radios page, made safe to save. `kept` is what is saved for it already."""
+    text = lambda k, n: " ".join(str(d.get(k) or "").split())[:n]           # noqa: E731
+    model = d.get("model")
+    if model not in MODELS:
+        raise ValueError("choose which radio it is")
+    new = {"name": text("name", 24) or model, "model": model}
+    if "host" not in d:                     # by USB: keep any port or sound device set by hand
+        return new | {k: kept[k] for k in ("port", "audio") if k in kept and kept.get("model") == model}
+    host = text("host", 200).split("://")[-1].strip("/")
+    host, _, port = host.partition(":")
+    if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?", host):
+        raise ValueError("the address should look like 192.168.1.50")
+    if re.fullmatch(r"[0-9.]+", host):
+        try:
+            ipaddress.IPv4Address(host)
+        except ValueError:
+            raise ValueError(f"{host} is not a complete address. It needs four numbers, each up to 255, such as 192.168.1.50") from None
+    if port and not (port.isdecimal() and 0 < int(port) < 65534):
+        raise ValueError("the part after the colon should be a port number, such as 50001")
+    new |= {"host": host, "user": text("user", 16), "password": str(d.get("password") or "")[:16] or kept.get("password", "")}
+    if port and int(port) != 50001:
+        new["control_port"] = int(port)
+    if not new["user"] or not new["password"]:
+        raise ValueError("the network username and password are both needed")
+    if not (new["user"] + new["password"]).isascii():
+        raise ValueError("the radio only accepts plain letters, numbers and symbols in its username and password")
+    return new
 
 
 class Rig:
     """One radio, its sound, and the panels looking at it."""
 
     def __init__(self, hub, cfg, open_port=None, audio=True):
-        self.hub, self.model, self.clients = hub, cfg["model"], {}
+        self.hub, self.model, self.clients, self.cfg = hub, cfg["model"], {}, cfg
         self.name = cfg.get("name") or self.model
         if cfg.get("host") and not open_port:
             open_port, audio = lambda: lan_port(cfg, self.on_audio, self.on_audio_status).open(), False
@@ -136,6 +135,22 @@ class Rig:
         self.audio_state = {"audio": False, "audioproblem": ""}
         self.audio = Audio(cfg.get("audio") or MODELS[self.model]["audio"], self.radio.wanted,
                            self.on_audio, self.on_audio_status) if audio else None
+
+    def start(self):
+        self.radio.start()
+        if self.audio:
+            self.audio.start()
+
+    async def close(self):
+        self.radio.stop()
+        if self.audio:
+            self.audio.stopping = True
+        await asyncio.to_thread(self.radio.join, 5)
+        await self.hang_up()
+
+    async def hang_up(self):
+        """Open panels reconnect by themselves a moment later."""
+        await asyncio.gather(*(ws.close() for ws in list(self.clients)), return_exceptions=True)
 
     # these arrive on other threads
     def on_state(self, delta): self._post("state", json.dumps({"t": "state", **delta}))
@@ -170,16 +185,112 @@ class Rig:
 
 
 class Hub:
-    def __init__(self, cfg, open_port=None, audio=True, memories=None):
-        self.cfg, self.loop = cfg, None
+    def __init__(self, cfg, open_port=None, audio=True, memories=None, path=None):
+        self.cfg, self.loop, self.path, self.fake, self.with_audio = cfg, None, path, open_port, audio
+        self.setup_lock = asyncio.Lock()
         self.memories = Memories(memories)
-        self.rigs = {r.get("name") or r["model"]: Rig(self, r, (lambda m=r["model"]: open_port(m)) if open_port else None, audio)
-                     for r in cfg["radios"]}
+        self.rigs = {r.get("name") or r["model"]: self.new_rig(r) for r in cfg["radios"]}
         self.login_lock = asyncio.Lock()
         self.stop_key = secrets.token_urlsafe(24)
         # stays the same across restarts, so devices stay logged in until the password changes
         self.token = hmac.new(cfg["password_hash"].encode(), b"shackpanel session", "sha256").hexdigest() \
             if cfg["password_hash"] else secrets.token_urlsafe(32)
+
+    def new_rig(self, r):
+        return Rig(self, r, (lambda: self.fake(r["model"])) if self.fake else None, self.with_audio)
+
+    # ---- the Radios page
+    def radio_list(self, req):
+        def address(c):
+            return c["host"] + (f":{c['control_port']}" if "control_port" in c else "")
+        return web.json_response({"local": req.remote in ("127.0.0.1", "::1"), "models": list(MODELS), "radios": [
+            {"name": name, "model": r.model, "host": address(r.cfg) if r.cfg.get("host") else "", "user": r.cfg.get("user", ""),
+             "has_password": bool(r.cfg.get("password"))} for name, r in self.rigs.items()]})
+
+    async def radios_get(self, req):
+        return self.radio_list(req)
+
+    async def radios_post(self, req):
+        # only at this computer, and only from our own page
+        if req.remote not in ("127.0.0.1", "::1") or req.headers.get("Origin", "").split("://")[-1] != req.host \
+                or req.content_type != "application/json":
+            raise web.HTTPForbidden()
+        try:
+            d = await req.json()
+            old = d.get("old")
+            if old is not None and old not in self.rigs:
+                raise ValueError("that radio is no longer in the list. Reload this page")
+            async with self.setup_lock:
+                if d["op"] == "remove":
+                    await self.change_radio(old, None)
+                    return self.radio_list(req)
+                new = checked_radio(d["radio"], self.rigs[old].cfg if old else {})
+                if d["op"] == "test":
+                    return web.json_response({"result": await self.test_radio(new)})
+                if new["name"] != old and new["name"] in self.rigs:
+                    raise ValueError(f"there is already a radio called {new['name']}")
+                if d["op"] == "save":
+                    await self.change_radio(old, new)
+                return self.radio_list(req)
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            return web.json_response({"error": str(e) if type(e) is ValueError else "that was not understood"})
+        except Exception as e:
+            log.warning("radio setup: %s", e)
+            return web.json_response({"error": str(e) or type(e).__name__})
+
+    async def change_radio(self, old, new):
+        """Swap, add or remove one radio while the others carry on. Saved first, so a failure changes nothing."""
+        name = new and new["name"]
+        order = [(name if n == old else n, new if n == old else r.cfg) for n, r in self.rigs.items() if new or n != old]
+        if new and old is None:
+            order.append((name, new))
+        if self.path:
+            cfg = json.loads(self.path.read_text(encoding="utf-8-sig")) if self.path.exists() else {}
+            cfg["radios"] = [c for _, c in order]
+            part = self.path.with_suffix(".part")
+            part.touch(0o600)               # it holds the radios' passwords
+            part.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+            os.replace(part, self.path)
+        gone = self.rigs.get(old)
+        rigs = {n: self.rigs.get(n) if c is not new else self.new_rig(c) for n, c in order}
+        self.rigs.clear()
+        self.rigs.update(rigs)
+        if gone:
+            await gone.close()
+        if new:
+            rigs[name].start()
+        for r in rigs.values():             # so every panel shows the new list
+            await r.hang_up()
+
+    async def test_radio(self, r):
+        if self.fake:
+            return "This is the pretend radio, so there is nothing to test."
+        if not r.get("host"):
+            port = r.get("port") or await asyncio.to_thread(find_usb, MODELS[r["model"]]["usb"])
+            if not port:
+                raise ValueError(f"no USB lead to an {r['model']} found. Is the radio switched on?")
+            return f"Found it, on {port}."
+        same = [x for x in self.rigs.values() if x.cfg.get("host") == r["host"]]
+        try:
+            for x in same:                  # let go of it ourselves first, as it may only take one connection
+                x.radio.hold = True
+            for _ in range(50):
+                if not any(x.radio.port for x in same):
+                    break
+                await asyncio.sleep(0.1)
+            port = lan_port(r, lambda pcm: None, lambda ok, why: None)
+
+            def attempt():
+                try:
+                    port.open()
+                finally:
+                    port.close()
+            await asyncio.to_thread(attempt)
+        finally:
+            for x in same:
+                x.radio.hold = False
+                x.radio.wake.set()
+        return "It works. The radio accepted the login" + (f" and calls itself {port.name}." if port.name else ".")
 
     # ---- web
     def app(self):
@@ -194,6 +305,8 @@ class Hub:
                     not hmac.compare_digest(req.cookies.get("shackpanel", ""), self.token):
                 if req.path == "/":
                     return web.Response(text=LOGIN, content_type="text/html")
+                if req.path == "/setup":
+                    raise web.HTTPFound("/")
                 raise web.HTTPUnauthorized()
             r = await handler(req)
             if not r.prepared:
@@ -204,6 +317,9 @@ class Hub:
         app.router.add_get("/", self.index)
         app.router.add_post("/login", self.login)
         app.router.add_get("/mac", self.mac)
+        app.router.add_get("/setup", self.setup)
+        app.router.add_get("/api/radios", self.radios_get)
+        app.router.add_post("/api/radios", self.radios_post)
         app.router.add_get("/ws", self.ws)
         app.router.add_post("/stop", self.stop_request)
         app.router.add_static("/", WEB)
@@ -212,7 +328,12 @@ class Hub:
         return app
 
     async def index(self, _):
+        if not self.rigs:
+            raise web.HTTPFound("/setup")
         return web.FileResponse(WEB / "index.html")
+
+    async def setup(self, _):
+        return web.FileResponse(WEB / "setup.html")
 
     async def mac(self, _):
         """The program itself, packed for a Mac, with a copy of the memories. No passwords go in it."""
@@ -266,25 +387,18 @@ class Hub:
     async def start(self, _):
         self.loop = asyncio.get_running_loop()
         for r in self.rigs.values():
-            r.radio.start()
-            if r.audio:
-                r.audio.start()
+            r.start()
 
     async def stop(self, _):
-        for r in self.rigs.values():
-            r.radio.stop()
-            if r.audio:
-                r.audio.stopping = True
-        for r in self.rigs.values():
-            await asyncio.to_thread(r.radio.join, 3)
-            for ws in list(r.clients):
-                await ws.close()
+        await asyncio.gather(*(r.close() for r in self.rigs.values()))
 
     async def ws(self, req):
         origin = req.headers.get("Origin", "")
         if origin.split("://")[-1] != req.host:
             raise web.HTTPForbidden()
-        rig = self.rigs.get(req.query.get("radio"), next(iter(self.rigs.values())))
+        if not self.rigs:
+            raise web.HTTPNotFound()
+        rig = self.rigs.get(req.query.get("radio")) or next(iter(self.rigs.values()))
         ws = web.WebSocketResponse(heartbeat=10, max_msg_size=4096)
         await ws.prepare(req)
         q = asyncio.Queue(400)
@@ -375,10 +489,7 @@ def main():
     ap.add_argument("--web-port", type=int)
     ap.add_argument("--open", action="store_true", help="open the panel in the browser")
     ap.add_argument("--set-password", action="store_true", help="choose a password and allow other devices")
-    ap.add_argument("--add-radio", action="store_true", help="set up a radio through its network socket")
     a = ap.parse_args()
-    if a.add_radio:
-        return add_radio(ROOT / "config.json")
     if a.set_password:
         return set_password(ROOT / "config.json")
     cfg, f = dict(DEFAULTS), ROOT / "config.json"
@@ -402,7 +513,7 @@ def main():
         from .demo import FakePort
         hub = Hub(cfg, FakePort, audio=False)
     else:
-        hub = Hub(cfg, memories=ROOT / "memories.json")
+        hub = Hub(cfg, memories=ROOT / "memories.json", path=f)
     if not a.demo:
         STOP_KEY.write_text(hub.stop_key)
     log.info("ShackPanel %s on http://localhost:%s", __version__, cfg["web_port"])

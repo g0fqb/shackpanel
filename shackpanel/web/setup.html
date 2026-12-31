@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Radios - ShackPanel</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="setup">
+<main>
+  <header><h1>Radios</h1><a class="key" id="back" href="/" hidden>BACK TO THE PANEL</a></header>
+  <p id="note" class="dim"></p>
+  <div id="list"></div>
+  <button class="key on" id="add">+ ADD A RADIO</button>
+</main>
+<dialog id="dlg"><form id="form">
+  <h2 id="title"></h2>
+  <label>Which radio<select id="model"></select></label>
+  <label>How it is connected<select id="how"><option value="net">Network socket on the radio</option><option value="usb">USB lead to this computer</option></select></label>
+  <div id="net">
+    <label>Radio's address<input id="host" placeholder="192.168.1.50" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label>Network username<input id="user" maxlength="16" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label>Network password<input id="password" type="password" maxlength="16" autocomplete="new-password"></label>
+    <p class="dim">These are set in the radio's own network menus, where Network Control must be on.</p>
+  </div>
+  <label>Name for its button<input id="name" maxlength="24" autocomplete="off"></label>
+  <p id="result" role="status"></p>
+  <div class="dlgkeys"><button type="button" class="key" id="test">TEST</button><span></span><button type="button" class="key" id="cancel">CANCEL</button><button class="key on" id="save">SAVE</button></div>
+</form></dialog>
+<script src="setup.js"></script>
+</body>
+</html>

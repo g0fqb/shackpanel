@@ -19,6 +19,9 @@
         Copy-Item "$src\shackpanel" $to -Recurse
         Copy-Item "$src\requirements.txt", "$src\*.cmd", "$src\LICENSE", "$src\THIRD_PARTY.md" $to -Force
 
+        if (-not (Test-Path "$to\config.json")) { Set-Content "$to\config.json" '{"radios": []}' -Encoding Ascii }
+        Remove-Item "$to\AddRadio.cmd", "$desk\ShackPanel add radio.lnk" -ErrorAction SilentlyContinue
+
         $env:UV_UNMANAGED_INSTALL = "$to\tools"
         $env:UV_PYTHON_INSTALL_DIR = "$to\tools\python"
         $env:UV_CACHE_DIR = "$to\tools\cache"
@@ -38,13 +41,13 @@
         if ($LASTEXITCODE) { throw 'the program check failed' }
 
         $shell = New-Object -ComObject WScript.Shell
-        foreach ($i in @(@('ShackPanel', 'ShackPanel.cmd'), @('ShackPanel add radio', 'AddRadio.cmd'), @('ShackPanel password', 'SetPassword.cmd'))) {
+        foreach ($i in @(@('ShackPanel', 'ShackPanel.cmd'), @('ShackPanel password', 'SetPassword.cmd'))) {
             $l = $shell.CreateShortcut("$desk\$($i[0]).lnk")
             $l.TargetPath = "$to\$($i[1])"
             $l.WorkingDirectory = $to
             $l.Save()
         }
-        Write-Host "`nDone. Double-click ""ShackPanel add radio"" on the Desktop to set up a radio on the network, then ShackPanel."
+        Write-Host "`nDone. Double-click ShackPanel on the Desktop. Press RADIOS in it to add, change or remove a radio."
     } catch {
         Write-Host "`nIt did not finish: $_" -ForegroundColor Red
     } finally {
