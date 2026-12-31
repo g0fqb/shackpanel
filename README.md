@@ -9,9 +9,9 @@ Tuning, waterfall, sound, memory banks and the everyday receive controls, on a P
 
 | Radio | By USB | By its network socket |
 |---|---|---|
-| IC-7610 | Working | New, tested so far only against a pretend radio |
-| IC-9700 | Working (waterfall not yet tried) | New, tested so far only against a pretend radio |
-| IC-7300MK2 | Not yet tried on a real one | Not yet tried on a real one |
+| IC-7610 | Working | Working, newly added |
+| IC-9700 | Working (waterfall not yet tried) | New, please try it |
+| IC-7300MK2 | Please try it | Please try it |
 
 ## Install on a Mac
 
@@ -68,9 +68,20 @@ use it at home or through a VPN, not directly over the internet.
 
 **To remove it,** delete the ShackPanel folder in your home folder and the icons on the Desktop.
 
-## Planned
+## Trying it out for us
 
-Setup page with named users, proper MAIN and SUB, Raspberry Pi version, transmit, and sharing COM ports and sound with other PCs.
+This is an early version and reports are welcome, good or bad. Please say which radio, Mac or Windows, network or USB,
+and what any message on the screen said. Use the [Issues](https://github.com/g0fqb/shackpanel/issues) page, or just tell us.
+
+- It cannot transmit, but it **does** retune the radio and change its receive settings. If the radio is shared, check
+  nobody is using it first.
+- A radio may accept only one network connection at a time, so close ShackPanel when you have finished.
+
+**Not there yet**
+
+- Transmit.
+- WSJT-X, FreeDV and other data programs: they cannot get the radio's sound or frequency from ShackPanel yet.
+- MAIN and SUB as two full receivers, separate logins for different people, and a Raspberry Pi version.
 
 ## For developers
 
