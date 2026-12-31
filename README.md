@@ -25,12 +25,18 @@ Add `--demo` (`.venv\Scripts\python -m shackpanel --demo`) to try it with a pret
 
 ## Mac
 
-In Terminal, in the ShackPanel folder:
+There is nothing to download first.
 
-    bash mac/install.sh
+1. Open **Terminal**: press Cmd and Space together, type `terminal`, press Return.
+2. Copy this whole line, paste it into Terminal and press Return:
 
-This puts ShackPanel in your home folder with its own Python, and two icons on the Desktop.
-If ShackPanel is already running on a PC, open `http://<that PC>:8610/mac` instead for a ready-made copy.
+       curl -L https://github.com/g0fqb/shackpanel/archive/refs/heads/main.tar.gz | tar xz -C /tmp && bash /tmp/shackpanel-main/mac/install.sh
+
+3. Wait for **Done**, a minute or two the first time. There are now two new icons on the Desktop.
+4. Double-click **ShackPanel add radio** and answer its questions to set up a radio on the network.
+5. Double-click **ShackPanel**. The panel opens in your browser. Keep the Terminal window open while you use it.
+
+To update later, do steps 1 to 3 again. Your radios and memories are kept.
 
 ## Connecting a radio
 
