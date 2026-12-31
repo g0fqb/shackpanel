@@ -5,7 +5,6 @@ from shackpanel import civ
 from shackpanel.audio import Decimator
 from shackpanel.cable import Store, Stretch, TARGET
 from shackpanel.demo import FakePort
-from shackpanel.members import Members, may_transmit
 from shackpanel.memory import Memories
 from shackpanel.radio import CONTROLS, Radio
 from shackpanel.lan import LanPort
@@ -383,98 +382,6 @@ class Web(unittest.IsolatedAsyncioTestCase):
         r = await c.post("/login", data={"password": "correct horse"}, allow_redirects=False); self.assertIn("shackpanel", r.cookies)
         ws = await c.ws_connect("/ws", headers={"Origin": o})      # the test browser keeps the cookie
         self.assertEqual(json.loads((await ws.receive()).data)["t"], "hello")
-
-
-class Club(unittest.IsolatedAsyncioTestCase):
-    """Members, control of the radio, and licence limits."""
-    P = "correct horse"
-
-    async def asyncSetUp(self):
-        import tempfile, pathlib
-        self.f = pathlib.Path(tempfile.mkdtemp()) / "members.json"
-        self.hub = Hub({**DEFAULTS, "password_hash": hash_password(self.P)}, FakePort, audio=False, members=self.f)
-        self.s = TestServer(self.hub.app()); await self.s.start_server(); self.addAsyncCleanup(self.s.close); self.o = f"http://{self.s.host}:{self.s.port}"
-        self.boss = await self.login("", self.P)
-
-    async def login(self, call, password):
-        import aiohttp
-        c = TestClient(self.s, cookie_jar=aiohttp.CookieJar(unsafe=True)); self.addAsyncCleanup(c.session.close)
-        c.r = await c.post("/login", data={"call": call, "password": password}, allow_redirects=False); return c
-
-    async def do(self, c, **d):
-        r = await c.post("/api/members", json=d, headers={"Origin": self.o}); return await r.json() if r.status == 200 else r.status
-
-    async def member(self, call, licence="Full", role="operate", bands=None):
-        d = await self.do(self.boss, op="save", old=None, member=dict(call=call, name="x", licence=licence, role=role, bands=bands)); c = await self.login(call.lower(), d["password"])
-        self.assertTrue(str((await c.get("/")).url).endswith("/password")); self.assertEqual((await c.get("/ws", headers={"Origin": self.o})).status, 403)
-        r = await c.post("/password", data=dict(old=d["password"], new="my own password", again="my own password"), headers={"Origin": self.o}, allow_redirects=False); self.assertEqual(r.status, 302); return c
-
-    async def ws(self, c): return await c.ws_connect("/ws", headers={"Origin": self.o})
-
-    async def until(self, ws, test, t=6):
-        async with asyncio.timeout(t):
-            while True:
-                m = await ws.receive(); self.assertFalse(m.type.name.startswith("CLOS"))
-                if isinstance(m.data, str) and test(d := json.loads(m.data)): return d
-
-    async def test_control(self):
-        a, b, l = await self.member("G4AAA"), await self.member("M7BBB", "Foundation"), await self.member("2E0CCC", "Intermediate", "listen")
-        A, B, L = await self.ws(a), await self.ws(b), await self.ws(l); await self.until(A, lambda d: d.get("online")); refused = lambda d: d["t"] == "refused"
-        rig = self.hub.rigs["IC-7610"]; f0 = rig.radio.state["freq"]
-        for c in ("freq", "swap", "band", "rfgain"): await A.send_json({"c": c, "v": 14_100_000}); self.assertIn("take control", (await self.until(A, refused))["why"])
-        await A.send_json({"c": "control", "v": 1}); await self.until(A, lambda d: d["t"] == "control" and d["mine"]); d = await self.until(B, lambda d: d["t"] == "control" and d["holder"]); self.assertEqual((d["holder"], d["mine"]), ("G4AAA", False))
-        await B.send_json({"c": "control", "v": 1}); self.assertIn("G4AAA has control", (await self.until(B, refused))["why"]); await B.send_json({"c": "freq", "v": 7_000_000}); await self.until(B, refused)
-        for m in ({"c": "control", "v": 1}, {"c": "freq", "v": 7_000_000}, {"c": "mem", "v": {"op": "add", "bank": "general", "name": "x"}}): await L.send_json(m); self.assertIn("listening only", (await self.until(L, refused))["why"])
-        for m in ({"op": "delbank", "bank": "general"}, {"op": "addbank", "name": "x"}): await A.send_json({"c": "mem", "v": m}); self.assertIn("administrator", (await self.until(A, refused))["why"])
-        self.assertEqual(rig.radio.state["freq"], f0); await A.send_json({"c": "freq", "v": 14_100_000}); await self.until(L, lambda d: d.get("freq") == 14_100_000)
-        rig.control["last"] -= 16 * 60; await B.send_json({"c": "control", "v": 1}); await self.until(B, lambda d: d["t"] == "control" and d["mine"]); await A.send_json({"c": "freq", "v": 14_200_000}); await self.until(A, refused)
-        await B.close(); await asyncio.sleep(.1); await A.send_json({"c": "control", "v": 1}); await self.until(A, refused); rig.control["seen"] -= 61; await A.send_json({"c": "control", "v": 1}); await self.until(A, lambda d: d["t"] == "control" and d["mine"])
-        O = await self.ws(self.boss); await O.send_json({"c": "control", "v": 1}); await self.until(O, lambda d: d["t"] == "control" and d["mine"]); self.assertTrue(any("from G4AAA" in e["what"] for e in self.hub.members.log))
-
-    async def test_keeping_people_out(self):
-        self.assertIn("error", await self.do(self.boss, op="save", old=None, member=dict(call="FRED", licence="Full", role="admin")))
-        a = await self.member("G4AAA"); W = await self.ws(a)
-        for p in ("/api/members", "/api/radios", "/api/cables", "/mac"): self.assertEqual((await a.get(p)).status, 403, p)
-        for p in ("/members", "/setup"): self.assertEqual((await a.get(p, allow_redirects=False)).status, 302, p)
-        self.assertEqual(await self.do(a, op="save", old="G4AAA", member=dict(call="G4AAA", licence="Full", role="admin")), 403); self.assertEqual((await a.post("/api/radios", json={"op": "remove", "old": "IC-7610"}, headers={"Origin": self.o})).status, 403)
-        self.assertEqual((await self.boss.post("/api/members", json={"op": "remove", "old": "G4AAA"}, headers={"Origin": "http://evil.example"})).status, 403)
-        self.assertNotIn("hash", json.dumps((await self.do(self.boss, op="rule", rule="own"))["members"]))
-        cookie = a.r.cookies["shackpanel"].value; now = self.hub.members.session("G4AAA"); call, until, sig = now.split(".")
-        ok = self.hub.members.from_session; self.assertTrue(ok(now)); self.assertIsNone(ok(cookie))        # the temporary password's session has ended
-        for bad in (f"G4AAA.{int(until) + 1}.{sig}", f"G4AAB.{until}.{sig}", f".{until}.{sig}", "G4AAA", "G4AAA..", f"G4AAA.{until}.\u00e9", "", f"G4AAA.1.{self.hub.members._sign('G4AAA', 1)}"): self.assertIsNone(ok(bad), bad)
-        d = await self.do(self.boss, op="save", old="G4AAA", member=dict(call="G4AAA", licence="Full", role="operate", bands=None, active=False)); self.assertIsNone(d["password"])
-        async with asyncio.timeout(4):
-            while not (await W.receive()).type.name.startswith("CLOS"): pass
-        self.assertEqual((await a.get("/ws", headers={"Origin": self.o})).status, 401); self.assertNotIn("shackpanel", (await self.login("G4AAA", "my own password")).r.cookies)
-
-    async def test_changes_of_password_and_callsign(self):
-        a = await self.member("M7AAA", "Foundation"); bad = lambda **d: a.post("/password", data=d, headers={"Origin": self.o})
-        for old, new, again in (("wrong", "another long one", "another long one"), ("my own password", "short", "short"), ("my own password", "another long one", "different")): self.assertIn("<p>", await (await bad(old=old, new=new, again=again)).text())
-        await self.do(self.boss, op="save", old="M7AAA", member=dict(call="g4zzz", licence="Full", role="admin", bands=None)); self.assertEqual(list(json.loads(self.f.read_text())["members"]), ["G4ZZZ"])
-        z = await self.login("g4zzz ", "my own password"); self.assertEqual((await z.get("/api/members")).status, 200); self.assertIn("own access", (await self.do(z, op="remove", old="G4ZZZ"))["error"])
-        self.assertTrue(Members(self.f).check("G4ZZZ", "my own password")); d = await self.do(self.boss, op="password", old="G4ZZZ"); self.assertEqual((await z.get("/api/members")).status, 401); self.assertIsNone(self.hub.members.check("G4ZZZ", "my own password")); self.assertNotIn(d["password"], self.f.read_text())
-        self.assertNotIn(d["password"], self.f.with_name("members-log.jsonl").read_text())
-
-    async def test_guessing_is_stopped(self):
-        await self.member("G4AAA")
-        with unittest.mock.patch("shackpanel.server.asyncio.sleep", unittest.mock.AsyncMock()):
-            for _ in range(6): self.assertEqual((await self.login("G4AAA", "guess")).r.status, 200)
-            self.assertEqual((await self.login("G4AAA", "my own password")).r.status, 429)
-        for k in self.hub.wrong: self.hub.wrong[k] = (9, time.monotonic() - 301)
-        self.assertEqual((await self.login("G4AAA", "my own password")).r.status, 302)
-
-    async def test_no_members_without_a_password(self):
-        c = TestClient(TestServer(Hub(dict(DEFAULTS), FakePort, audio=False).app())); await c.start_server(); self.addAsyncCleanup(c.close)
-        r = await c.post("/api/members", json=dict(op="save", old=None, member=dict(call="G4AAA", licence="Full", role="admin")), headers={"Origin": f"http://{c.server.host}:{c.server.port}"}); self.assertIn("shack password first", (await r.json())["error"])
-
-    def test_licence_limits(self):
-        def w(lic, khz, rule="own", bands=None, role="operate", wide=3):
-            try: return may_transmit(dict(licence=lic, role=role, bands=bands), rule, khz * 1000, (khz + wide) * 1000)
-            except ValueError: return 0
-        F, I, U = "Foundation", "Intermediate", "Full"
-        for khz, want in {14074: (25, 100, 1000), 1900: (25, 32, 32), 1848: (25, 32, 32), 5354: (0, 0, 100), 5360: (0, 0, 0), 7197: (25, 100, 1000), 7198: (0, 0, 0), 6999: (0, 0, 0), 3798: (0, 0, 0), 10110: (25, 100, 400), 50500: (25, 100, 1000), 51500: (25, 100, 100),
-                          70200: (25, 100, 160), 145000: (25, 100, 1000), 146000: (0, 0, 0), 430500: (25, 40, 40), 431500: (0, 0, 0), 433000: (25, 100, 400), 1296200: (0, 100, 400), 27555: (0, 0, 0)}.items(): self.assertEqual((w(F, khz), w(I, khz), w(U, khz)), want, khz)
-        self.assertEqual((w(F, 14074, "club"), w(I, 14074, "club"), w(U, 14074, "club")), (0, 0, 1000)); self.assertEqual((w(U, 14074, bands=["7"]), w(U, 7074, bands=["7"]), w(U, 14074, bands=[]), w(U, 14074, role="listen"), w("", 14074, role="admin")), (0, 1000, 0, 0, 0))
 
 
 if __name__ == "__main__": unittest.main()

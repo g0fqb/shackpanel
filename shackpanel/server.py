@@ -1,7 +1,9 @@
 """The web side: serves the panel and carries state, waterfall and audio to each browser."""
 import argparse
 import asyncio
+import base64
 import getpass
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -13,7 +15,6 @@ import signal
 import struct
 import sys
 import threading
-import time
 import webbrowser
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -24,7 +25,6 @@ from . import __version__
 from .audio import RATE, Audio
 from .cable import Cable, list_cables
 from .lan import LanPort
-from .members import BANDS, LICENCES, OWNER, Members, hash_password, password_ok, rights
 from .memory import Memories
 from .models import MODELS
 from .ports import Share, pairs
@@ -40,18 +40,19 @@ LOCAL = {"localhost", "127.0.0.1"}
 DEFAULTS = dict(radios=[{"model": "IC-7610"}, {"model": "IC-9700"}], listen="127.0.0.1", web_port=8610, password_hash="")
 STOP_KEY = ROOT / "logs" / "stop.key"
 log = logging.getLogger("server")
-ADMIN = {"/setup", "/members", "/mac", "/api/radios", "/api/cables", "/api/members"}
-IDLE, AWAY = 15 * 60, 60            # seconds before someone else may take control: not touching it, or gone
-TRIES, BARRED = 6, 300              # wrong passwords from one address, and the wait after them
-FORM = """<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width"><title>ShackPanel</title><link rel=icon href="data:,">
-<style>body{background:#111;color:#ddd;font:18px sans-serif;display:grid;place-content:center;min-height:90vh}form{width:min(320px,88vw)}
-label{display:block;margin:0 0 14px}input,button{box-sizing:border-box;width:100%%;font:inherit;padding:10px;margin-top:4px}p{color:#ff8a80}</style>
-<form method=post action=%s>%s</form></html>"""
-PASSWORD = "<label>Password<input type=password name=password autocomplete=current-password %s></label><button>Open</button>"
-CALL = "<label>Callsign<input name=call autocomplete=username autocapitalize=characters spellcheck=false autofocus></label>"
-CHANGE = """<h2>Choose your own password</h2>%s<label>Present password<input type=password name=old autocomplete=current-password autofocus></label>
-<label>New password, 10 or more characters<input type=password name=new autocomplete=new-password></label>
-<label>New password again<input type=password name=again autocomplete=new-password></label><button>Save</button>"""
+LOGIN = """<!doctype html><meta name=viewport content="width=device-width"><title>ShackPanel</title>
+<body style="background:#111;color:#ddd;font:18px sans-serif;display:grid;place-content:center;height:90vh">
+<form method=post action=/login>Password <input type=password name=password autofocus><button>Open</button></form>"""
+
+
+def hash_password(password, salt=None):
+    salt = salt or secrets.token_bytes(16)
+    key = hashlib.scrypt(password.encode(), salt=salt, n=16384, r=8, p=1)
+    return base64.b64encode(salt + key).decode()
+
+
+def password_ok(password, stored):
+    return hmac.compare_digest(hash_password(password, base64.b64decode(stored)[:16]), stored)
 
 
 def allow_firewall(port):
@@ -149,7 +150,6 @@ class Rig:
         self.audio = Audio(cfg.get("audio") or MODELS[self.model]["audio"], self.radio.wanted,
                            self.on_audio, self.on_audio_status) if audio else None
         self.cable = Cable(cfg["cable"]) if cfg.get("cable") and cfg.get("host") else None
-        self.control = None                 # {"call", "last", "seen"}: who has the radio, once there are members
         self.shares = [Share(p, self.radio) for p in cfg.get("share", [])]
 
     def start(self):
@@ -175,54 +175,9 @@ class Rig:
             await asyncio.to_thread(self.cable.join, 4)
         await self.hang_up()
 
-    async def hang_up(self, call=None):
+    async def hang_up(self):
         """Open panels reconnect by themselves a moment later."""
-        await asyncio.gather(*(ws.close() for ws, c in list(self.clients.items()) if call is None or c["user"]["call"] == call),
-                             return_exceptions=True)
-
-    # ---- one person at a time has control; everyone else can watch and listen
-    def _here(self, call):
-        return any(c["user"]["call"] == call for c in self.clients.values())
-
-    def free_for(self, user):
-        c, now = self.control, time.monotonic()
-        return not c or c["call"] == user["call"] or user["role"] == "admin" or now - c["last"] > IDLE \
-            or (not self._here(c["call"]) and now - c["seen"] > AWAY)
-
-    def take(self, user, on):
-        name, had = user["call"], self.control and self.control["call"]
-        if on:
-            if user["role"] == "listen":
-                raise ValueError("your login is for listening only")
-            if not self.free_for(user):
-                raise ValueError(f"{had or 'the shack password'} has control")
-            now = time.monotonic()
-            self.control = {"call": name, "last": now, "seen": now}
-            if had != name:
-                self.hub.members.note(name, f"took control of {self.name}" + (f" from {had or 'shack password'}" if had is not None else ""))
-        elif had == name:
-            self.control = None
-            self.hub.members.note(name, f"released {self.name}")
-        self.tell_control()
-
-    def must_have(self, user):
-        """Every command from a panel passes here."""
-        if not self.hub.members:
-            return
-        if user["role"] == "listen":
-            raise ValueError("your login is for listening only")
-        if not self.control or self.control["call"] != user["call"]:
-            raise ValueError("take control first")
-        self.control["last"] = time.monotonic()
-
-    def tell_control(self):
-        if not self.hub.members:
-            return
-        calls = sorted({c["user"]["call"] or "shack password" for c in self.clients.values()})
-        for c in self.clients.values():
-            if not c["q"].full():
-                c["q"].put_nowait(json.dumps({"t": "control", "holder": self.control and (self.control["call"] or "shack password"),
-                                              "mine": bool(self.control and self.control["call"] == c["user"]["call"]), "here": calls}))
+        await asyncio.gather(*(ws.close() for ws in list(self.clients)), return_exceptions=True)
 
     # these arrive on other threads
     def on_state(self, delta): self._post("state", json.dumps({"t": "state", **delta}))
@@ -261,12 +216,11 @@ class Rig:
 
 
 class Hub:
-    def __init__(self, cfg, open_port=None, audio=True, memories=None, path=None, members=None):
+    def __init__(self, cfg, open_port=None, audio=True, memories=None, path=None):
         self.cfg, self.loop, self.path, self.fake, self.with_audio = cfg, None, path, open_port, audio
         self.setup_lock = asyncio.Lock()
         self.memories = Memories(memories)
         self.rigs = {r.get("name") or r["model"]: self.new_rig(r) for r in cfg["radios"]}
-        self.members, self.wrong = Members(members), {}
         self.login_lock = asyncio.Lock()
         self.stop_key = secrets.token_urlsafe(24)
         # stays the same across restarts, so devices stay logged in until the password changes
@@ -295,7 +249,6 @@ class Hub:
         if req.remote not in ("127.0.0.1", "::1") or req.headers.get("Origin", "").split("://")[-1] != req.host \
                 or req.content_type != "application/json":
             raise web.HTTPForbidden()
-        self.members and self.members.note(req["user"]["call"], "used the Radios page")
         try:
             d = await req.json()
             old = d.get("old")
@@ -380,101 +333,6 @@ class Hub:
                 x.radio.wake.set()
         return "It works. The radio accepted the login" + (f" and calls itself {port.name}." if port.name else ".")
 
-    # ---- the Members page
-    def member_list(self, **more):
-        here = {c["user"]["call"] for r in self.rigs.values() for c in r.clients.values()}
-        m = self.members
-        return web.json_response({"ready": bool(self.cfg["password_hash"]), "rule": m.rule, "bands": list(BANDS), "licences": LICENCES,
-                                  "members": [{"call": c, "here": c in here, **{k: v for k, v in p.items() if k != "hash"}}
-                                              for c, p in sorted(m.people.items())], "log": m.log[:-101:-1], **more})
-
-    async def members_get(self, _):
-        return self.member_list()
-
-    async def members_post(self, req):
-        if req.headers.get("Origin", "").split("://")[-1] != req.host or req.content_type != "application/json":
-            raise web.HTTPForbidden()
-        m, me = self.members, req["user"]["call"]
-        try:
-            if not self.cfg["password_hash"]:
-                raise ValueError("set the shack password first, with the ShackPanel password icon, then start ShackPanel again")
-            d = await req.json()
-            op, call, more, first = d["op"], d.get("old"), {}, not m
-            if op != "save" and op != "rule" and call not in m.people:
-                raise ValueError("that member is no longer in the list. Reload this page")
-            if call and call == me and op != "password" and (op == "remove" or d["member"].get("role") != "admin" or not d["member"].get("active", True)):
-                raise ValueError("you cannot take away your own access. Ask another administrator")
-            if op == "save":
-                new, password = await asyncio.to_thread(m.save, call, d["member"])
-                more = {"password": password, "for": new}
-                p = m.people[new]
-                m.note(me, f"{'changed' if call else 'added'} {new}: {p['licence']}, {p['role']}, "
-                           f"{'all bands' if p['bands'] is None else ' '.join(p['bands']) or 'no bands'}{'' if p['active'] else ', switched off'}")
-            elif op == "password":
-                more = {"password": await asyncio.to_thread(m.reset, call), "for": call}
-                m.note(me, f"gave {call} a new temporary password")
-            elif op == "remove":
-                m.remove(call)
-                m.note(me, f"removed {call}")
-            elif op == "rule":
-                m.set_rule(d["rule"])
-                m.note(me, "changed the transmit rule to " + {"club": "club callsign", "own": "members' own callsigns"}[m.rule])
-            else:
-                raise ValueError("unknown request")
-        except (ValueError, KeyError, TypeError, AttributeError) as e:
-            return web.json_response({"error": str(e) if type(e) is ValueError else "that was not understood"})
-        except OSError as e:
-            log.warning("members: %s", e)
-            return web.json_response({"error": "could not save: " + str(e)})
-        for r in self.rigs.values():        # their panels reconnect with the new rights, or not at all
-            if op in ("save", "remove") and r.control and r.control["call"] == call:
-                r.control = None
-            await r.hang_up(None if op == "rule" or first or not m else call)
-            r.tell_control()
-        return self.member_list(**more)
-
-    def who(self, req):
-        """The logged in person, or None."""
-        if not self.cfg["password_hash"]:
-            return OWNER
-        cookie = req.cookies.get("shackpanel", "")
-        if cookie.isascii() and hmac.compare_digest(cookie, self.token):
-            return OWNER
-        return self.members.from_session(cookie)
-
-    async def password_page(self, req, problem=""):
-        if not req["user"]["call"]:
-            raise web.HTTPFound("/")
-        return web.Response(text=FORM % ("/password", CHANGE % (f"<p>{problem}</p>" if problem else "")), content_type="text/html")
-
-    async def password_post(self, req):
-        if req.headers.get("Origin", "").split("://")[-1] != req.host:
-            raise web.HTTPForbidden()
-        d, call = await req.post(), req["user"]["call"]
-        if d.get("new") != d.get("again"):
-            return await self.password_page(req, "The two new passwords did not match.")
-        try:
-            async with self.login_lock:
-                await asyncio.to_thread(self.members.change_password, call, str(d.get("old", ""))[:200], str(d.get("new", "")))
-        except ValueError as e:
-            return await self.password_page(req, str(e).capitalize() + ".")
-        self.members.note(call, "chose a new password")
-        for r in self.rigs.values():
-            await r.hang_up(call)
-        raise self.logged_in(req, self.members.session(call))
-
-    def logged_in(self, req, cookie):
-        r = web.HTTPFound("/")
-        r.set_cookie("shackpanel", cookie, httponly=True, samesite="Strict", max_age=30 * 86400, secure=req.secure)
-        return r
-
-    async def logout(self, req):
-        if req.headers.get("Origin", "").split("://")[-1] != req.host:
-            raise web.HTTPForbidden()
-        r = web.HTTPFound("/")
-        r.del_cookie("shackpanel")
-        raise r
-
     # ---- web
     def app(self):
         @web.middleware
@@ -484,18 +342,13 @@ class Hub:
                 raise web.HTTPForbidden()   # stops other web sites reaching us by a DNS trick
             if req.path == "/stop":
                 return await handler(req)   # has its own key
-            user = req["user"] = self.who(req)
-            if req.path != "/login":
-                if not user:
-                    if req.path == "/":
-                        return web.Response(text=self.login_page(), content_type="text/html")
-                    if req.path in ("/setup", "/members", "/password"):
-                        raise web.HTTPFound("/")
-                    raise web.HTTPUnauthorized()
-                if user.get("must_change") and req.path not in ("/password", "/logout"):
-                    raise web.HTTPFound("/password") if req.path == "/" else web.HTTPForbidden()
-                if req.path in ADMIN and user["role"] != "admin":
-                    raise web.HTTPFound("/") if req.path in ("/setup", "/members") else web.HTTPForbidden()
+            if self.cfg["password_hash"] and req.path != "/login" and \
+                    not hmac.compare_digest(req.cookies.get("shackpanel", ""), self.token):
+                if req.path == "/":
+                    return web.Response(text=LOGIN, content_type="text/html")
+                if req.path == "/setup":
+                    raise web.HTTPFound("/")
+                raise web.HTTPUnauthorized()
             r = await handler(req)
             if not r.prepared:
                 r.headers["Cache-Control"] = "no-cache"
@@ -509,12 +362,6 @@ class Hub:
         app.router.add_get("/api/radios", self.radios_get)
         app.router.add_post("/api/radios", self.radios_post)
         app.router.add_get("/api/cables", self.cables_get)
-        app.router.add_get("/members", self.members_page)
-        app.router.add_get("/api/members", self.members_get)
-        app.router.add_post("/api/members", self.members_post)
-        app.router.add_get("/password", self.password_page)
-        app.router.add_post("/password", self.password_post)
-        app.router.add_post("/logout", self.logout)
         app.router.add_get("/ws", self.ws)
         app.router.add_post("/stop", self.stop_request)
         app.router.add_static("/", WEB)
@@ -522,16 +369,8 @@ class Hub:
         app.on_shutdown.append(self.stop)
         return app
 
-    def login_page(self, problem=""):
-        return FORM % ("/login", (f"<p>{problem}</p>" if problem else "") + (CALL if self.members else "") + PASSWORD % ("" if self.members else "autofocus"))
-
-    async def members_page(self, _):
-        return web.FileResponse(WEB / "members.html")
-
-    async def index(self, req):
+    async def index(self, _):
         if not self.rigs:
-            if req["user"]["role"] != "admin":
-                return web.Response(text="No radio has been set up yet.")
             raise web.HTTPFound("/setup")
         return web.FileResponse(WEB / "index.html")
 
@@ -555,30 +394,16 @@ class Hub:
                             headers={"Content-Disposition": 'attachment; filename="ShackPanel-Mac.zip"'})
 
     async def login(self, req):
-        d = await req.post()
-        given, call = str(d.get("password", ""))[:200], str(d.get("call", "")).strip()[:20]
-        now = time.monotonic()
-        self.wrong = {k: v for k, v in self.wrong.items() if now - v[1] < BARRED}
-        cookie = None
+        given = str((await req.post()).get("password", ""))[:200]
         async with self.login_lock:         # one guess at a time, and wrong ones are slow
-            if self.wrong.get(req.remote, (0, 0))[0] >= TRIES:
-                return web.Response(text=self.login_page("Too many wrong tries. Wait five minutes."), content_type="text/html", status=429)
-            if call:
-                good = await asyncio.to_thread(self.members.check, call, given)
-                if good:
-                    cookie = self.members.session(good)
-                    self.members.note(good, "logged in")
-            elif self.cfg["password_hash"] and await asyncio.to_thread(password_ok, given, self.cfg["password_hash"]):
-                cookie = self.token
-            if not cookie:
-                self.wrong[req.remote] = (self.wrong.get(req.remote, (0, 0))[0] + 1, now)
+            good = bool(self.cfg["password_hash"]) and await asyncio.to_thread(password_ok, given, self.cfg["password_hash"])
+            if not good:
                 log.warning("wrong password from %s", req.remote)
-                if self.members:
-                    self.members.note("someone", f"failed to log in from {req.remote}")
                 await asyncio.sleep(1.5)
-                return web.Response(text=self.login_page("That was not right. Try again."), content_type="text/html")
-        self.wrong.pop(req.remote, None)
-        raise self.logged_in(req, cookie)
+                raise web.HTTPFound("/")
+        r = web.HTTPFound("/")
+        r.set_cookie("shackpanel", self.token, httponly=True, samesite="Strict", max_age=30 * 86400)
+        raise r
 
     async def stop_request(self, req):
         """Lets a fresh start of the program close the old one. The key is only readable on this PC."""
@@ -588,14 +413,9 @@ class Hub:
         asyncio.get_running_loop().call_later(0.2, signal.raise_signal, signal.SIGINT)
         return web.Response(text="ok")
 
-    def memory_request(self, rig, d, user):
+    def memory_request(self, rig, d):
         s = rig.radio.state
-        if self.members and d["op"] not in ("recall", "add") and user["role"] != "admin":
-            raise ValueError("only an administrator can change the memory banks")
-        if user["role"] == "listen":
-            raise ValueError("your login is for listening only")
         if d["op"] == "recall":
-            rig.must_have(user)
             m = self.memories.find(d["id"])[1]
             rig.radio.command("recall", {"freq": m["freq"], "mode": m["mode"]})
             return
@@ -624,10 +444,8 @@ class Hub:
         ws = web.WebSocketResponse(heartbeat=10, max_msg_size=4096)
         await ws.prepare(req)
         q = asyncio.Queue(400)
-        m, user = MODELS[rig.model], req["user"]
-        where, why = rights(user, self.members.rule)
-        me = {**user, "tx": where, "txwhy": why} if self.members else None
-        q.put_nowait(json.dumps({"t": "hello", "version": __version__, "rate": RATE, "spans": SPANS, "radios": {k: MODELS[r.model]["ranges"] for k, r in self.rigs.items()}, "model": rig.name, "me": me, "admin": user["role"] == "admin",
+        m = MODELS[rig.model]
+        q.put_nowait(json.dumps({"t": "hello", "version": __version__, "rate": RATE, "spans": SPANS, "radios": {k: MODELS[r.model]["ranges"] for k, r in self.rigs.items()}, "model": rig.name,
                                  **{k: m[k] for k in ("bands", "modes", "att", "preamp", "receivers", "ranges", "second", "data")}}))
         q.put_nowait(self.memory_message())
         q.put_nowait(json.dumps({"t": "state", **rig.radio.state, **rig.audio_state}))
@@ -636,9 +454,8 @@ class Hub:
             while True:
                 item = await q.get()
                 await (ws.send_str(item) if isinstance(item, str) else ws.send_bytes(item))
-        c = rig.clients[ws] = {"q": q, "audio": False, "user": user, "task": asyncio.create_task(sender())}
+        c = rig.clients[ws] = {"q": q, "audio": False, "task": asyncio.create_task(sender())}
         rig.radio.use(1)
-        rig.tell_control()
         log.info("%s panel opened from %s (%d)", rig.model, req.remote, len(rig.clients))
         try:
             async for msg in ws:
@@ -651,22 +468,15 @@ class Hub:
                     if d["c"] == "audio":
                         c["audio"] = bool(d["v"])
                     elif d["c"] == "mem":
-                        self.memory_request(rig, d["v"], user)
-                    elif d["c"] == "control":
-                        if self.members:
-                            rig.take(user, bool(d["v"]))
+                        self.memory_request(rig, d["v"])
                     else:
-                        rig.must_have(user)
                         rig.radio.command(d["c"], d.get("v"))
                 except (ValueError, KeyError, TypeError) as e:
                     q.put_nowait(json.dumps({"t": "refused", "why": str(e)}))
         finally:
             c["task"].cancel()
             rig.clients.pop(ws, None)
-            if rig.control and rig.control["call"] == user["call"]:
-                rig.control["seen"] = time.monotonic()
             rig.radio.use(-1)
-            rig.tell_control()
             log.info("%s panel closed (%d)", rig.model, len(rig.clients))
         return ws
 
@@ -745,7 +555,7 @@ def main():
         from .demo import FakePort
         hub = Hub(cfg, FakePort, audio=False)
     else:
-        hub = Hub(cfg, memories=ROOT / "memories.json", path=f, members=ROOT / "members.json")
+        hub = Hub(cfg, memories=ROOT / "memories.json", path=f)
     if not a.demo:
         STOP_KEY.write_text(hub.stop_key)
     log.info("ShackPanel %s on http://localhost:%s", __version__, cfg["web_port"])

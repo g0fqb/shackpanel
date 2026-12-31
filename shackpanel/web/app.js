@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let S = { online: false };
 const COLD = JSON.stringify(S), STEPS = [1, 10, 100, 500, 1000, 5000, 9000, 12500];
-let ctl = null, caps = null, ws = null, step = +localStorage.step || 100, locked = false, radio = localStorage.radio || "", touched = {}, sweep = null, live = false;
+let caps = null, ws = null, step = +localStorage.step || 100, locked = false, radio = localStorage.radio || "", touched = {}, sweep = null, live = false;
 
 // ---------- link to the shack program
 function connect() {
@@ -24,10 +24,9 @@ function connect() {
     const d = JSON.parse(e.data);
     if (d.t === "hello") {
       if (caps && caps.version !== d.version) return location.reload();     // the shack program was updated
-      caps = d; ctl = d.me && { holder: null, mine: false, here: [] }; build();
+      caps = d; build();
     }
     else if (d.t === "memories") { banks = d.banks; showBanks(); }
-    else if (d.t === "control") { if (ctl) { ctl = d; paint(); } }
     else if (d.t === "refused") toast("Not done: " + d.why);
     else if (d.t === "state") {
       for (const k in d) if (k !== "t" && !(performance.now() - (touched[k] || -1e9) < 600)) S[k] = d[k];
@@ -42,13 +41,8 @@ function choose(r) {
   for (const id of ["scope", "fall"]) { const c = $(id); c.getContext("2d").clearRect(0, 0, c.width, c.height); }
   ws.close(); connect(); paint();
 }
-// With club members, only whoever has control may work the radio. The shack program checks this too.
-function barred(c, v) {
-  if (!ctl || ctl.mine || c === "audio" || c === "control" || (c === "mem" && v.op !== "recall")) return false;
-  toast(caps.me.role === "listen" ? "Your login is for listening only" : ctl.holder ? ctl.holder + " has control" : "Press TAKE CONTROL first"); return true;
-}
-const send = (c, v) => { if (!barred(c, v) && live && ws.readyState === 1) ws.send(JSON.stringify({ c, v })); };
-function change(name, v) { if (barred(name, v)) return; S[name] = v; touched[name] = performance.now(); send(name, v); paint(); }
+const send = (c, v) => { if (live && ws.readyState === 1) ws.send(JSON.stringify({ c, v })); };
+function change(name, v) { S[name] = v; touched[name] = performance.now(); send(name, v); paint(); }
 
 // ---------- tuning
 function tuneTo(hz) {
@@ -248,8 +242,6 @@ function build() {
     const b = document.createElement("button"); b.className = "key"; b.textContent = name; b.onclick = () => { if (!locked) send("band", code); };
     b.range = [lo * 1e6, hi * 1e6]; return b;
   }));
-  $("setup").hidden = !caps.admin; $("who").hidden = !caps.me;
-  $("newbank").hidden = $("editmem").hidden = !caps.admin; $("store").hidden = caps.me?.role === "listen";
   $("listen").hidden = caps.receivers < 2; $("swap").textContent = caps.receivers < 2 ? "A/B" : "MAIN/SUB";
 }
 
@@ -358,18 +350,7 @@ function showFreq(hz) {
   [...freqEl.children].forEach((s, i) => { if (s.textContent !== t[i]) s.textContent = t[i]; s.className = i < lead ? "z" : ""; s.style.display = i < 4 && i < lead ? "none" : ""; });
 }
 const dataTag = m => m ? m.mode + (m.data ? "-D" + m.data : "") : "---";
-$("take").onclick = () => send("control", !ctl.mine);
-function paintWho() {
-  if (!ctl) return;
-  const me = caps.me, hz = S.freq || 0, seg = me.tx.find(([a, b]) => hz >= a && hz <= b);
-  $("holder").textContent = ctl.mine ? "You have control" : ctl.holder ? ctl.holder + " has control" : "Nobody has control";
-  $("take").textContent = ctl.mine ? "RELEASE CONTROL" : "TAKE CONTROL"; $("take").classList.toggle("on", ctl.mine); $("take").hidden = me.role === "listen";
-  $("here").textContent = "Here now: " + ctl.here.join(", ");
-  $("rights").textContent = me.txwhy ? "Transmit: " + me.txwhy : !hz ? "" : seg ? "Transmit: your limit here is " + seg[2] + " W" : "Transmit: not allowed on this frequency";
-  $("me").textContent = me.call ? me.call + ", " + me.licence : "Shack password"; $("mypass").hidden = !me.call;
-}
 function paint() {
-  paintWho();
   const ok = live && S.online;
   $("rig").classList.toggle("off", !ok);
   $("why").textContent = !live ? "Lost touch with the shack program. Trying again." : S.problem ? "Radio not connected: " + S.problem : "Connecting to the radio";

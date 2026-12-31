@@ -88,25 +88,6 @@ For a radio on the network, ShackPanel can play its sound into a virtual audio c
 On a two-receiver radio this is MAIN. On a Mac there are no virtual COM ports yet, so keep the panel open and set the
 frequency by hand in the other program.
 
-## Sharing a radio with club members
-
-Run ShackPanel on one computer that stays on, and let members open it in their own browsers. They install nothing.
-
-1. Double-click **ShackPanel password**, choose the shack password, and start ShackPanel again.
-2. Log in, press **RADIOS**, then **MEMBERS**, then **Add a member**: callsign, licence class, and what they may do.
-3. Pass on the temporary password it shows. They choose their own when they first log in.
-
-Members log in with their callsign. Any number can watch and listen, but only one at a time has control, by pressing
-**TAKE CONTROL**. Someone else can take over after 15 minutes without use, or a minute after they leave. An
-administrator can take over at any time. The Members page also shows who did what.
-
-Each member's licence class and bands set where they will be able to transmit, using Ofcom's published tables. Nothing
-transmits yet, so for now the panel just shows the limit. Under a club licence Ofcom lets only Full licence holders
-operate unsupervised, and that is the starting setting.
-
-Members, their scrambled passwords and the activity log are kept in the ShackPanel folder on that computer. No outside service is used.
-The link is not encrypted, so do not open it to the internet without a VPN or HTTPS in front.
-
 ## Trying it out for us
 
 This is an early version and reports are welcome, good or bad. Please say which radio, Mac or Windows, network or USB,
@@ -120,7 +101,7 @@ and what any message on the screen said. Use the [Issues](https://github.com/g0f
 
 - Transmit.
 - Data programs such as WSJT-X can follow the radio (below), but cannot transmit.
-- MAIN and SUB as two full receivers, and a Raspberry Pi version.
+- MAIN and SUB as two full receivers, separate logins for different people, and a Raspberry Pi version.
 
 ## For developers
 
