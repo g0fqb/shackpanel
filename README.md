@@ -88,6 +88,22 @@ For a radio on the network, ShackPanel can play its sound into a virtual audio c
 On a two-receiver radio this is MAIN. On a Mac there are no virtual COM ports yet, so keep the panel open and set the
 frequency by hand in the other program.
 
+## Using a club's radio
+
+If your club runs a ShackPanel website for its radio, you need only its address and a login. The club gives you both.
+
+1. On the **Radios** page press **Add a radio**, choose *Club radio*, type the website's address and press **Save**.
+2. Press **Open** and log in with your callsign. The first time, you choose your own password.
+3. Press **Connect**. If someone else has the radio, it says who. Press **Disconnect** when you have finished.
+
+You can only tune to the bands the club allows. Closing the panel also gives the radio back.
+
+**For the club:** the website is in the `club` folder. It keeps the members, the radio's own login, the bands and the log,
+and lends the radio to one member at a time. ShackPanel then connects straight from the member's computer to the radio, so the
+radio's address must be reachable from members' homes. Members are never shown the radio's login, but the app has to
+use it, so a determined person could dig it out. Build it with `club/Dockerfile`, set `ADMIN_PASSWORD`, and keep
+`/data` on lasting storage. Behind a proxy that sets `X-Real-IP`, such as Railway, also set `BEHIND_PROXY=1`. Always use HTTPS. To show your club's name and badge, put `name.txt` and `logo.png` in `club/brand`.
+
 ## Trying it out for us
 
 This is an early version and reports are welcome, good or bad. Please say which radio, Mac or Windows, network or USB,
@@ -101,7 +117,7 @@ and what any message on the screen said. Use the [Issues](https://github.com/g0f
 
 - Transmit.
 - Data programs such as WSJT-X can follow the radio (below), but cannot transmit.
-- MAIN and SUB as two full receivers, separate logins for different people, and a Raspberry Pi version.
+- MAIN and SUB as two full receivers, and a Raspberry Pi version.
 
 ## For developers
 

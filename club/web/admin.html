@@ -1,0 +1,39 @@
+<main>
+  <div id="now" class="radio"></div>
+  <p id="note" class="dim" role="status"></p>
+  <div id="newpass" hidden></div>
+  <h2>Members</h2>
+  <div id="list"></div>
+  <button class="on" id="add">+ ADD A MEMBER</button>
+  <label>Transmitting will be under<select id="rule"><option value="club">The club callsign: Full licence holders only</option><option value="own">Each member's own callsign: limits by licence class</option></select></label>
+  <p class="dim">Ofcom lets only a Full licence holder use a club station unsupervised. Check with the club licence holder before choosing own callsigns. ShackPanel cannot transmit yet, so for now it only shows each member's limit.</p>
+  <h2>Log</h2>
+  <div id="log" class="log"></div>
+</main>
+<dialog id="dlg"><form id="form">
+  <h2 id="title"></h2>
+  <label>Callsign<input id="call" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+  <label>Name<input id="name" maxlength="40" autocomplete="off"></label>
+  <label>Licence class<select id="licence"></select></label>
+  <label>May<select id="role"><option value="member">Use the radio</option><option value="admin">Use the radio, and manage this website</option></select></label>
+  <fieldset><legend>Bands they may transmit on (MHz)</legend><label class="tick"><input type="checkbox" id="all"> All that their licence and the radio allow</label><div id="bandlist" class="ticks"></div></fieldset>
+  <label class="tick"><input type="checkbox" id="active"> Login switched on</label>
+  <p id="result" class="result" role="status"></p>
+  <div class="dlgkeys"><span></span><button type="button" id="cancel">CANCEL</button><button class="on" id="save">SAVE</button></div>
+</form></dialog>
+<dialog id="rdlg"><form id="rform">
+  <h2>Radio</h2>
+  <label>Name members see<input id="rname" maxlength="24" autocomplete="off"></label>
+  <label>Which radio<select id="rmodel"></select></label>
+  <label>Address, as reached from members' homes<input id="rhost" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <label>Control port<input id="rport" inputmode="numeric" autocomplete="off"></label>
+  <label>Radio's network username<input id="ruser" maxlength="16" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <label>Radio's network password<input id="rpass" type="password" maxlength="16" autocomplete="new-password"></label>
+  <fieldset><legend>Bands it may be tuned to (MHz)</legend><div id="rbands" class="ticks"></div></fieldset>
+  <label>Disconnect after this many minutes untouched (0 for never)<input id="ridle" inputmode="numeric" autocomplete="off"></label>
+  <p id="rresult" class="result" role="status"></p>
+  <div class="dlgkeys"><span></span><button type="button" id="rcancel">CANCEL</button><button class="on" id="rsave">SAVE</button></div>
+</form></dialog>
+<script src="admin.js"></script>
+</body>
+</html>

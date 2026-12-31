@@ -13,6 +13,7 @@
     <div class="brand"><b id="model">&nbsp;</b><span>ShackPanel</span></div>
     <div class="grid2" id="radios"></div>
     <a class="key" id="setup" href="/setup">RADIOS...</a>
+    <div id="club" hidden><b id="clubwho"></b><small id="rights"></small><button class="key wide" id="leave">DISCONNECT</button><button class="link" id="logout">Log out</button></div>
     <div class="lamp"><i id="lamp"></i><span id="status">Connecting</span></div>
     <button id="sound" class="key wide">SOUND OFF</button>
     <div class="grid2" id="listen"><button class="key" data-ch="0">HEAR MAIN</button><button class="key" data-ch="1">HEAR SUB</button></div>
@@ -33,7 +34,15 @@
     <div class="edges"><span id="lo"></span><span id="mid"></span><span id="hi"></span></div>
     <div class="soft" id="soft"></div>
     <div id="picker" hidden></div>
-    <div id="cover"><p id="why">Connecting to the shack program</p></div>
+    <div id="cover"><div><p id="why">Connecting to the shack program</p>
+      <form id="clubform" hidden>
+        <label data-for="login">Callsign<input id="ccall" maxlength="10" autocomplete="username" autocapitalize="characters" spellcheck="false"></label>
+        <label data-for="login password"><span id="cpwlabel">Password</span><input id="cpw" type="password" autocomplete="current-password"></label>
+        <label data-for="password">New password, 10 or more characters<input id="cnew" type="password" autocomplete="new-password"></label>
+        <label data-for="password">New password again<input id="cagain" type="password" autocomplete="new-password"></label>
+        <button class="key on" id="cgo"></button>
+        <button type="button" class="link" id="cout">Log out</button>
+      </form></div></div>
   </section>
 
   <section class="right">

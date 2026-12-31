@@ -21,7 +21,7 @@ function show(d) {
     : d.radios.length ? "Changes take effect as soon as you save them." : "No radios yet. Press Add a radio to begin.";
   $("list").replaceChildren(...d.radios.map(r => {
     const row = document.createElement("div"), text = document.createElement("div"); row.className = "radio";
-    text.append(line("b", r.name), line("small", r.model + ", " + (r.host ? "network, " + r.host : "USB lead")));
+    text.append(line("b", r.name), line("small", r.model + ", " + (r.club ? "club, " + r.club : r.host ? "network, " + r.host : "USB lead")));
     const ports = Object.entries(r.share || {}).map(([p, s]) => p + " " + s).join(", ");
     if (ports) text.append(line("small", "Other programs: " + ports));
     if (r.cable) text.append(line("small", "Sound to " + r.cable + ": " + r.cablestatus));
@@ -40,8 +40,8 @@ function show(d) {
 function say(text, kind = "") { $("result").textContent = text; $("result").className = kind; }
 function suggest() {
   if (named) return;
-  const base = $("model").value + ($("how").value === "net" ? " network" : ""), taken = info.radios.map(r => r.name).filter(n => n !== old);
-  let n = base; for (let i = 2; taken.includes(n); i++) n = base + " " + i;
+  const base = $("how").value === "club" ? "" : $("model").value + ($("how").value === "net" ? " network" : ""), taken = info.radios.map(r => r.name).filter(n => n !== old);
+  let n = base; if (n) for (let i = 2; taken.includes(n); i++) n = base + " " + i;
   $("name").value = n;
 }
 function cableHelp() {
@@ -62,11 +62,16 @@ async function listCables(r) {
   try { const got = await (await fetch("/api/cables")).json(); if (Array.isArray(got)) cables = got; } catch {}
   if ($("dlg").open && old === (r ? r.name : null)) { const off = $("cable").dataset.touched && !$("cable").value; fill(); if (off) { $("cable").value = ""; cableHelp(); } }
 }
+function rows() {
+  const how = $("how").value;
+  $("net").hidden = how !== "net"; $("clubrow").hidden = how !== "club"; $("modelrow").hidden = how === "club"; $("sound").hidden = how === "usb";
+  $("name").placeholder = how === "club" ? "as the club calls it" : "";
+}
 function edit(r) {
   old = r ? r.name : null; named = !!r;
   $("title").textContent = r ? "Edit " + r.name : "Add a radio";
   $("model").replaceChildren(...info.models.map(m => new Option(m, m)));
-  $("model").value = r ? r.model : info.models[0]; $("how").value = !r || r.host ? "net" : "usb";
+  $("model").value = r ? r.model : info.models[0]; $("how").value = r?.club ? "club" : !r || r.host ? "net" : "usb"; $("club").value = r?.club || "";
   $("host").value = r?.host || ""; $("user").value = r?.user || ""; $("password").value = ""; $("name").value = r?.name || "";
   $("password").placeholder = r?.has_password ? "saved, leave empty to keep it" : "";
   const others = Object.fromEntries(info.radios.filter(x => x !== r).flatMap(x => Object.keys(x.share || {}).map(p => [p, x.name])));
@@ -77,12 +82,13 @@ function edit(r) {
   $("ports").hidden = !info.windows;
   $("porthelp").textContent = info.pairs.length ? "Tick one port for each program, then choose that port and this radio in WSJT-X, JTDX or your logger. They cannot transmit yet."
     : "This needs virtual COM ports, made with the free com0com program. ShackPorts can set them up.";
-  $("net").hidden = $("sound").hidden = $("how").value !== "net"; say(""); suggest(); $("dlg").showModal();
+  rows(); say(""); suggest(); $("dlg").showModal();
   delete $("cable").dataset.touched; listCables(r);
 }
 async function submit(op) {
   const net = $("how").value === "net", radio = { model: $("model").value, name: $("name").value, share: [...$("portlist").querySelectorAll("input:checked")].map(c => c.value) };
   if (net) Object.assign(radio, { host: $("host").value, user: $("user").value, password: $("password").value, cable: $("cable").value });
+  if ($("how").value === "club") Object.assign(radio, { club: $("club").value, cable: $("cable").value });
   for (const id of ["test", "save"]) $(id).disabled = true;
   say(op === "test" ? "Trying it. This can take up to half a minute..." : "Saving...");
   try {
@@ -94,7 +100,7 @@ async function submit(op) {
 $("add").onclick = () => edit(null);
 $("model").onchange = suggest;
 $("cable").onchange = () => { $("cable").dataset.touched = "1"; cableHelp(); };
-$("how").onchange = () => { $("net").hidden = $("sound").hidden = $("how").value !== "net"; suggest(); };
+$("how").onchange = () => { rows(); suggest(); };
 $("name").oninput = () => named = true;
 $("test").onclick = () => submit("test");
 $("cancel").onclick = () => $("dlg").close();

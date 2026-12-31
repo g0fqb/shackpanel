@@ -27,9 +27,10 @@ function connect() {
       caps = d; build();
     }
     else if (d.t === "memories") { banks = d.banks; showBanks(); }
-    else if (d.t === "refused") toast("Not done: " + d.why);
+    else if (d.t === "refused") { busy = false; toast(S.club && !S.online ? upper(d.why) : "Not done: " + d.why); paint(); }
     else if (d.t === "state") {
       for (const k in d) if (k !== "t" && !(performance.now() - (touched[k] || -1e9) < 600)) S[k] = d[k];
+      if (d.club) busy = false;
       if (waiting && S.online) { mem("recall", { id: waiting }); waiting = null; }
       paint();
     }
@@ -48,6 +49,7 @@ function change(name, v) { S[name] = v; touched[name] = performance.now(); send(
 function tuneTo(hz) {
   if (locked || !S.online || S.tx) return;
   hz = Math.round(hz);
+  if (S.limits && !S.limits.some(([a, b]) => hz >= a && hz <= b)) return toast("The club radio may not be used there");
   if (caps.ranges.some(([a, b]) => hz >= a && hz <= b)) change("freq", hz);
 }
 const tuneBy = n => tuneTo((n > 0 ? Math.floor(S.freq / step) : Math.ceil(S.freq / step)) * step + n * step);
@@ -78,7 +80,7 @@ dial.addEventListener("pointerdown", e => {
 });
 for (const t of ["pointerup", "pointercancel"]) dial.addEventListener(t, () => dial.onpointermove = null);
 addEventListener("keydown", e => {
-  if ($("dlg").open || e.target.classList.contains("knob") || e.ctrlKey || e.altKey || e.metaKey) return;
+  if ($("dlg").open || e.target.matches("input") || e.target.classList.contains("knob") || e.ctrlKey || e.altKey || e.metaKey) return;
   const n = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 }[e.key];
   if (n) { e.preventDefault(); turn(n); }
 });
@@ -338,6 +340,37 @@ function drawMeter() {
   requestAnimationFrame(drawMeter);
 }
 
+// ---------- a club radio: log in, connect, disconnect
+let busy = false;
+const club = v => { busy = true; send("club", v); paint(); };
+$("clubform").onsubmit = e => {
+  e.preventDefault(); if (busy) return;
+  const stage = S.club.stage;
+  if (stage === "ready") return club({ op: "connect" });
+  if (stage === "login") club({ op: "login", call: $("ccall").value, password: $("cpw").value });
+  else if ($("cnew").value !== $("cagain").value) return toast("The two new passwords do not match");
+  else club({ op: "password", old: $("cpw").value, new: $("cnew").value });
+  for (const id of ["cpw", "cnew", "cagain"]) $(id).value = "";
+};
+$("leave").onclick = () => club({ op: "disconnect" });
+$("logout").onclick = $("cout").onclick = () => club({ op: "logout" });
+const upper = t => t.charAt(0).toUpperCase() + t.slice(1);
+function paintClub() {
+  const c = S.club, ask = !!c && live && !S.online && c.stage !== "on";
+  $("club").hidden = !c || !S.online; $("clubform").hidden = !ask;
+  if (!c) return;
+  const hz = S.freq || 0, seg = c.tx.find(([a, b]) => hz >= a && hz <= b);
+  $("clubwho").textContent = c.call + (c.licence ? ", " + c.licence : "") + ": the radio is yours";
+  $("rights").textContent = c.txwhy ? "Transmit: " + c.txwhy : seg ? "Transmit: your limit here is " + seg[2] + " W" : "Transmit: not allowed on this frequency";
+  if (!ask) return;
+  for (const l of $("clubform").querySelectorAll("label")) l.hidden = !l.dataset.for.split(" ").includes(c.stage);
+  $("cpwlabel").textContent = c.stage === "password" ? "Present password" : "Password";
+  $("cgo").textContent = busy ? "WAIT..." : { login: "LOG IN", password: "SAVE", ready: "CONNECT" }[c.stage]; $("cgo").disabled = busy;
+  $("cout").hidden = c.stage === "login";
+  $("why").textContent = c.note ? upper(c.note) + (c.since ? " since " + new Date(c.since * 1000).toLocaleTimeString([], { timeStyle: "short" }) : "")
+    : { login: "Log in to " + c.site, password: "Choose your own password", ready: c.call + ": ready to connect" }[c.stage];
+}
+
 // ---------- everything else on the panel
 const freqEl = $("freq");
 function showFreq(hz) {
@@ -354,6 +387,7 @@ function paint() {
   const ok = live && S.online;
   $("rig").classList.toggle("off", !ok);
   $("why").textContent = !live ? "Lost touch with the shack program. Trying again." : S.problem ? "Radio not connected: " + S.problem : "Connecting to the radio";
+  paintClub();
   $("model").textContent = caps?.model || S.model || "\u00a0";
   $("lamp").className = !ok ? "" : S.tx ? "tx" : "on";
   $("status").textContent = !ok ? "Not connected" : S.tx ? "Transmitting" : !S.scope ? "Receiving. For a waterfall set the radio's CI-V USB Baud Rate to Auto" : sound.on && !S.audio ? "No sound: " + S.audioproblem : "Receiving";
@@ -365,6 +399,7 @@ function paint() {
   if (S.freq) { showFreq(S.freq); document.title = (S.freq / 1e6).toFixed(3) + " " + dataTag(S.mode) + " ShackPanel"; }
   $("sub").textContent = S.subfreq ? (caps?.second || "") + "  " + (S.subfreq / 1e6).toFixed(5) + "  " + dataTag(S.submode) : "";
   for (const s of SOFT) { s.el.hidden = !!s[4] && S[s[4]] == null; s.el.lastChild.textContent = S.mode ? s[1]() ?? "" : ""; s.el.classList.toggle("on", !!(s[3] && s[3]())); }
+  for (const b of $("bands").children) b.hidden = !!S.limits && !S.limits.some(([lo, hi]) => lo < b.range[1] && hi > b.range[0]);
   for (const b of $("bands").children) b.classList.toggle("on", S.freq >= b.range[0] && S.freq < b.range[1]);
   for (const b of $("listen").children) b.classList.toggle("on", sound.ch === +b.dataset.ch);
   for (const show of KNOBS) show();

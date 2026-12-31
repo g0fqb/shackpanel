@@ -1,9 +1,7 @@
 """The web side: serves the panel and carries state, waterfall and audio to each browser."""
 import argparse
 import asyncio
-import base64
 import getpass
-import hashlib
 import hmac
 import ipaddress
 import json
@@ -24,9 +22,11 @@ from aiohttp import WSMsgType, web
 from . import __version__
 from .audio import RATE, Audio
 from .cable import Cable, list_cables
+from .club import ClubLink, Problem, Sessions, ask, site_address
 from .lan import LanPort
 from .memory import Memories
 from .models import MODELS
+from .passwords import hash_password, password_ok
 from .ports import Share, pairs
 from .radio import SPANS, Radio, find_usb, usb_port
 
@@ -36,23 +36,13 @@ LOCAL = {"localhost", "127.0.0.1"}
 # a radio may also have "port" and "audio", for when they cannot be found automatically,
 # "share" lists the virtual COM ports other programs use to reach it,
 # or "host", "user" and "password" to use its network socket instead of USB, and a "name" for its button.
-# With "host" it may have "cable", the virtual audio cable its sound is played into for other programs
+# A club radio has "club", its website, instead of "host". With either it may have "cable", the virtual audio cable its sound is played into for other programs
 DEFAULTS = dict(radios=[{"model": "IC-7610"}, {"model": "IC-9700"}], listen="127.0.0.1", web_port=8610, password_hash="")
 STOP_KEY = ROOT / "logs" / "stop.key"
 log = logging.getLogger("server")
 LOGIN = """<!doctype html><meta name=viewport content="width=device-width"><title>ShackPanel</title>
 <body style="background:#111;color:#ddd;font:18px sans-serif;display:grid;place-content:center;height:90vh">
 <form method=post action=/login>Password <input type=password name=password autofocus><button>Open</button></form>"""
-
-
-def hash_password(password, salt=None):
-    salt = salt or secrets.token_bytes(16)
-    key = hashlib.scrypt(password.encode(), salt=salt, n=16384, r=8, p=1)
-    return base64.b64encode(salt + key).decode()
-
-
-def password_ok(password, stored):
-    return hmac.compare_digest(hash_password(password, base64.b64decode(stored)[:16]), stored)
 
 
 def allow_firewall(port):
@@ -110,7 +100,14 @@ def checked_radio(d, kept, free=(), free_cables=()):
         if bad := [p for p in share if p not in free]:
             raise ValueError(f"{bad[0]} is not available")
         new["share"] = share
+    if cable := d.get("cable"):
+        if cable not in free_cables:
+            raise ValueError("that sound cable is not available")
+        new["cable"] = cable
+    if "club" in d:
+        return new | {"club": site_address(d["club"])}
     if "host" not in d:                     # by USB: keep any port or sound device set by hand
+        new.pop("cable", None)
         return new | {k: kept[k] for k in ("port", "audio") if k in kept and kept.get("model") == model}
     host = text("host", 200).split("://")[-1].strip("/")
     host, _, port = host.partition(":")
@@ -126,10 +123,6 @@ def checked_radio(d, kept, free=(), free_cables=()):
     new |= {"host": host, "user": text("user", 16), "password": str(d.get("password") or "")[:16] or kept.get("password", "")}
     if port and int(port) != 50001:
         new["control_port"] = int(port)
-    if cable := d.get("cable"):
-        if cable not in free_cables:
-            raise ValueError("that sound cable is not available")
-        new["cable"] = cable
     if not new["user"] or not new["password"]:
         raise ValueError("the network username and password are both needed")
     if not (new["user"] + new["password"]).isascii():
@@ -143,13 +136,19 @@ class Rig:
     def __init__(self, hub, cfg, open_port=None, audio=True):
         self.hub, self.model, self.clients, self.cfg = hub, cfg["model"], {}, cfg
         self.name = cfg.get("name") or self.model
-        if cfg.get("host") and not open_port:
+        self.club = None
+        if cfg.get("club"):
+            self.club = ClubLink(cfg["club"], hub.sessions, self.on_audio, self.on_audio_status, self.on_state)
+            open_port, audio = self.club.open, False
+        elif cfg.get("host") and not open_port:
             open_port, audio = lambda: lan_port(cfg, self.on_audio, self.on_audio_status).open(), False
         self.radio = Radio(self.model, open_port or usb_port(self.model, cfg.get("port")), self.on_state, self.on_scope)
+        if self.club:
+            self.club.radio, self.radio.hold = self.radio, True     # until the member presses CONNECT
         self.audio_state = {"audio": False, "audioproblem": ""}
         self.audio = Audio(cfg.get("audio") or MODELS[self.model]["audio"], self.radio.wanted,
                            self.on_audio, self.on_audio_status) if audio else None
-        self.cable = Cable(cfg["cable"]) if cfg.get("cable") and cfg.get("host") else None
+        self.cable = Cable(cfg["cable"]) if cfg.get("cable") and (cfg.get("host") or cfg.get("club")) else None
         self.shares = [Share(p, self.radio) for p in cfg.get("share", [])]
 
     def start(self):
@@ -166,6 +165,8 @@ class Rig:
             s.stop()
         for s in self.shares:
             await asyncio.to_thread(s.join, 4)
+        if self.club:
+            await asyncio.to_thread(self.club.leave)
         self.radio.stop()
         if self.audio:
             self.audio.stopping = True
@@ -219,6 +220,7 @@ class Hub:
     def __init__(self, cfg, open_port=None, audio=True, memories=None, path=None):
         self.cfg, self.loop, self.path, self.fake, self.with_audio = cfg, None, path, open_port, audio
         self.setup_lock = asyncio.Lock()
+        self.sessions = Sessions(path.with_name("club.json") if path else None)
         self.memories = Memories(memories)
         self.rigs = {r.get("name") or r["model"]: self.new_rig(r) for r in cfg["radios"]}
         self.login_lock = asyncio.Lock()
@@ -235,7 +237,7 @@ class Hub:
         def address(c):
             return c["host"] + (f":{c['control_port']}" if "control_port" in c else "")
         return web.json_response({"local": req.remote in ("127.0.0.1", "::1"), "models": list(MODELS), "pairs": list(pairs()), "windows": sys.platform == "win32", "radios": [
-            {"name": name, "share": {s.theirs: s.status() for s in r.shares}, "cable": r.cfg.get("cable", ""), "cablestatus": r.cable.status() if r.cable else "", "model": r.model, "host": address(r.cfg) if r.cfg.get("host") else "", "user": r.cfg.get("user", ""),
+            {"name": name, "share": {s.theirs: s.status() for s in r.shares}, "cable": r.cfg.get("cable", ""), "cablestatus": r.cable.status() if r.cable else "", "model": r.model, "club": r.cfg.get("club", "").split("://")[-1], "host": address(r.cfg) if r.cfg.get("host") else "", "user": r.cfg.get("user", ""),
              "has_password": bool(r.cfg.get("password"))} for name, r in self.rigs.items()]})
 
     async def radios_get(self, req):
@@ -265,6 +267,15 @@ class Hub:
                 if cable and cable not in cables:
                     cables |= {c["ours"] for c in await asyncio.to_thread(list_cables)}
                     cables -= {r.cfg.get("cable") for n, r in self.rigs.items() if n != old}
+                if d["radio"].get("club") is not None:      # the website knows which radio it is
+                    site = site_address(d["radio"]["club"])
+                    try:
+                        about = await asyncio.to_thread(ask, site, "/api/about")
+                    except Problem as e:
+                        raise ValueError(str(e)) from None
+                    d["radio"].update(model=about.get("model"), name=d["radio"].get("name") or about.get("name"))
+                    if about.get("model") not in MODELS:
+                        raise ValueError("this ShackPanel is too old for the club's radio. Install it again to update it")
                 new = checked_radio(d["radio"], self.rigs[old].cfg if old else {}, free, cables)
                 if d["op"] == "test":
                     return web.json_response({"result": await self.test_radio(new)})
@@ -304,6 +315,8 @@ class Hub:
             await r.hang_up()
 
     async def test_radio(self, r):
+        if r.get("club"):
+            return f"Found the club website. The radio is an {r['model']}. Press SAVE, then OPEN to log in."
         if self.fake:
             return "This is the pretend radio, so there is nothing to test."
         if not r.get("host"):
@@ -448,7 +461,7 @@ class Hub:
         q.put_nowait(json.dumps({"t": "hello", "version": __version__, "rate": RATE, "spans": SPANS, "radios": {k: MODELS[r.model]["ranges"] for k, r in self.rigs.items()}, "model": rig.name,
                                  **{k: m[k] for k in ("bands", "modes", "att", "preamp", "receivers", "ranges", "second", "data")}}))
         q.put_nowait(self.memory_message())
-        q.put_nowait(json.dumps({"t": "state", **rig.radio.state, **rig.audio_state}))
+        q.put_nowait(json.dumps({"t": "state", **rig.radio.state, **rig.audio_state, **(rig.club.state() if rig.club else {})}))
 
         async def sender():
             while True:
@@ -469,6 +482,9 @@ class Hub:
                         c["audio"] = bool(d["v"])
                     elif d["c"] == "mem":
                         self.memory_request(rig, d["v"])
+                    elif d["c"] == "club":
+                        if rig.club:
+                            await asyncio.to_thread(rig.club.do, d["v"])
                     else:
                         rig.radio.command(d["c"], d.get("v"))
                 except (ValueError, KeyError, TypeError) as e:
@@ -495,6 +511,8 @@ def tidy_on_close(rigs):
             return 0
         log.info("window closed")
         for r in rigs:
+            if r.club:
+                r.club.leave()
             r.radio.stop()
         for r in rigs:
             r.radio.join(2)

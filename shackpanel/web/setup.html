@@ -16,8 +16,9 @@
 </main>
 <dialog id="dlg"><form id="form">
   <h2 id="title"></h2>
-  <label>Which radio<select id="model"></select></label>
-  <label>How it is connected<select id="how"><option value="net">Network socket on the radio</option><option value="usb">USB lead to this computer</option></select></label>
+  <label>How it is connected<select id="how"><option value="club">Club radio, through the club's website</option><option value="net">Network socket on the radio</option><option value="usb">USB lead to this computer</option></select></label>
+  <label id="modelrow">Which radio<select id="model"></select></label>
+  <label id="clubrow">Club website<input id="club" placeholder="radio.example.org" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
   <div id="net">
     <label>Radio's address<input id="host" placeholder="192.168.1.50" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <label>Network username<input id="user" maxlength="16" autocomplete="off" autocapitalize="off" spellcheck="false"></label>

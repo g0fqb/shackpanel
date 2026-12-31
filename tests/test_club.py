@@ -1,0 +1,135 @@
+"""The club website and the app's side of it, with a pretend radio. Nothing leaves this computer."""
+import asyncio, json, pathlib, tempfile, threading, time, unittest, unittest.mock
+from aiohttp.test_utils import TestClient, TestServer
+from club.members import Members, rights, tuning
+from club.site import Site
+from shackpanel import civ, club
+from shackpanel.demo import FakePort
+from shackpanel.radio import Radio
+from shackpanel.ports import Share
+from shackpanel.server import DEFAULTS, Hub
+from tests.fake_lan import FakeLan
+from tests.test_panel import Ports, wait
+
+BOSS, PW = "an admin password", "my own password"
+RADIO = dict(name="Club", model="IC-7610", host="127.0.0.1", user="me", password="secret", bands=["14", "21", "28"], idle=60)
+
+
+class Rules(unittest.TestCase):
+    def test_licence_limits(self):
+        def w(lic, khz, rule="own", bands=None):
+            tx, _ = rights(dict(licence=lic, role="member", bands=bands), rule); return max([x for a, b, x in tx if a <= khz * 1000 <= b], default=0)
+        for khz, want in {14074: (25, 100, 1000), 1900: (25, 32, 32), 5354: (0, 0, 100), 5360: (0, 0, 0), 7201: (0, 0, 0), 10110: (25, 100, 400), 51500: (25, 100, 100), 70200: (25, 100, 160), 146001: (0, 0, 0),
+                          430500: (25, 40, 40), 431500: (0, 0, 0), 433000: (25, 100, 400), 1296200: (0, 100, 400), 27555: (0, 0, 0)}.items(): self.assertEqual(tuple(w(x, khz) for x in ("Foundation", "Intermediate", "Full")), want, khz)
+        self.assertEqual([w(x, 14074, "club") for x in ("Foundation", "Intermediate", "Full", "")], [0, 0, 1000, 0]); self.assertEqual((w("Full", 14074, bands=["7"]), w("Full", 7074, bands=["7"])), (0, 1000))
+        self.assertEqual(tuning(["14", "21", "28", "50"]), [(14_000_000, 14_350_000), (21_000_000, 21_450_000), (28_000_000, 29_700_000), (50_000_000, 52_000_000)])
+
+    def test_band_limits_hold(self):
+        fake = FakePort(); r = Radio("IC-7610", lambda: fake, lambda d: None, lambda *a: None); r.limits = tuning(["14", "21", "28"]); r.use(1); r.start(); pipe = Ports.Pipe()
+        s = Share("COM14", r, lambda n: pipe); s.start()
+        try:
+            self.assertTrue(wait(lambda: r.state["online"])); B = lambda hz: civ.freq_bytes(hz)
+            for n, v in (("freq", 7_074_000), ("freq", 14_350_001), ("band", 3), ("band", 2), ("band", 10), ("recall", {"freq": 3_700_000, "mode": {"mode": "LSB", "data": 0, "filter": 1}})):
+                with self.assertRaisesRegex(ValueError, "not be used on that band"): r.command(n, v)
+            def say(b): pipe.out.clear(); pipe.inb.extend(civ.frame(0x98, b)); self.assertTrue(wait(lambda: pipe.out.endswith(b"\xfd"), 5)); return civ.take_frames(pipe.out)[0][2]
+            for b in (b"\x05" + B(7_074_000), b"\x25\x00" + B(7_074_000), b"\x25\x01" + B(3_573_000), b"\x07\xb0", b"\x05" + B(7_074_000)[:4]): self.assertEqual(say(b), b"\xfa", b.hex())
+            self.assertEqual(fake.freq, [14_236_000, 50_312_500]); self.assertEqual(say(b"\x25\x00" + B(21_074_000)), b"\xfb"); self.assertEqual(fake.freq[0], 21_074_000)
+            r.command("swap", None); time.sleep(.6); self.assertEqual(fake.freq[0], 21_074_000)                    # the other VFO is on 6 m
+            r.command("band", 5); self.assertTrue(wait(lambda: fake.freq[0] == 14_000_000))                         # the pretend band memory says 7 MHz
+        finally: s.stop(); s.join(3); r.stop(); r.join(3)
+
+
+class Website(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp()); self.site = Site(BOSS, self.dir); self.s = TestServer(self.site.app()); await self.s.start_server(); self.addAsyncCleanup(self.s.close)
+        import aiohttp
+        self.new = lambda: TestClient(self.s, cookie_jar=aiohttp.CookieJar(unsafe=True)); self.boss = self.new(); self.addAsyncCleanup(self.boss.session.close); self.c = self.new(); self.addAsyncCleanup(self.c.session.close)
+        await self.boss.post("/login", data={"call": "", "password": BOSS}); d = await self.do(op="radio", radio=RADIO); self.assertEqual(d["radio"]["bands"], ["14", "21", "28"]); self.assertNotIn("secret", json.dumps(d))
+
+    async def do(self, c=None, **d):
+        r = await (c or self.boss).post("/api/admin", json=d); return await r.json() if r.status == 200 else r.status
+
+    async def app(self, path, session="", **d):
+        r = await self.c.post("/api/" + path, json=d, headers={"Authorization": "Bearer " + session}); t = await r.text()
+        return r.status, json.loads(t) if t.startswith("{") else t
+
+    async def member(self, call, licence="Full", role="member", bands=None):
+        d = await self.do(op="save", old=None, member=dict(call=call, licence=licence, role=role, bands=bands)); _, me = await self.app("login", call=call.lower(), password=d["password"]); self.assertTrue(me["must_change"])
+        self.assertEqual((await self.app("start", me["session"]))[0], 403); return (await self.app("password", me["session"], old=d["password"], new=PW))[1]["session"]
+
+    async def test_one_at_a_time(self):
+        a, b = await self.member("G4AAA"), await self.member("M7BBB", "Foundation"); st, x = await self.app("start", a)
+        self.assertEqual((st, x["password"], x["ranges"], x["tx"][0]), (200, "secret", [[14_000_000, 14_350_000], [21_000_000, 21_450_000], [28_000_000, 29_700_000]], [14_000_000, 14_350_000, 1000]))
+        st, y = await self.app("start", b); self.assertEqual((st, y["error"]), (409, "in use by G4AAA")); self.assertNotIn("secret", json.dumps(y))
+        self.assertEqual((await self.app("start", a, lease=x["lease"]))[1]["lease"], x["lease"]); self.assertEqual((await self.app("beat", a, lease=x["lease"]))[0], 200); self.assertEqual((await self.app("beat", b, lease=x["lease"]))[0], 410)
+        z = (await self.app("start", a))[1]; self.assertNotEqual(z["lease"], x["lease"]); self.assertEqual((await self.app("beat", a, lease=x["lease"]))[0], 410)    # another computer takes over
+        self.assertEqual(Site(BOSS, self.dir).current()["call"], "G4AAA")                                          # a restart does not lose track
+        self.site.lent["seen"] -= 121; st, y = await self.app("start", b); self.assertEqual((st, y["tx"]), (200, [])); self.assertIn("only a Full", y["txwhy"])
+        await self.app("beat", b, lease=y["lease"], done=True); self.assertIsNone(self.site.lent); y = (await self.app("start", b))[1]
+        await self.do(op="rule", rule="own"); self.assertEqual((await self.app("beat", b, lease=y["lease"]))[1]["tx"][0][2], 25); await self.do(op="end"); self.assertEqual((await self.app("beat", b, lease=y["lease"]))[0], 410)
+        w = [e["what"] for e in self.site.members.log]; [self.assertTrue(any(t in x for x in w), t) for t in ("connected", "in use by G4AAA", "lost touch", "ended M7BBB")]
+
+    async def test_shut_out(self):
+        a = await self.member("G4AAA"); x = (await self.app("start", a))[1]; await self.do(op="save", old="G4AAA", member=dict(call="G4AAA", licence="Full", role="member", bands=None, active=False)); self.assertIsNone(self.site.lent)
+        self.assertEqual([(await self.app(p, a, lease=x["lease"]))[0] for p in ("start", "beat")], [401, 401]); self.assertEqual((await self.app("login", call="G4AAA", password=PW))[0], 403)
+        for s in ("", "admin.x", self.site.admin_token, "G4AAA.9999999999.x", a[:-1] + "0", "\u00e9"): self.assertEqual((await self.app("start", s))[0] if s.isascii() else 401, 401, s)
+        self.assertEqual((await self.c.get("/api/admin")).status, 401); self.assertEqual(await self.do(self.c, op="end"), 401)
+        b = await self.member("G4BBB"); await self.c.post("/login", data={"call": "G4BBB", "password": PW}); self.assertEqual(await self.do(self.c, op="end"), 401); self.assertNotIn("admin.js", await (await self.c.get("/")).text())
+        self.assertEqual((await self.boss.post("/api/admin", json={"op": "end"}, headers={"Origin": "http://evil.example"})).status, 403); self.assertNotIn("secret", await (await self.boss.get("/api/admin")).text())
+        self.assertNotIn(PW, "".join(f.read_text() for f in self.dir.iterdir())); self.assertNotIn("secret", (self.dir / "members-log.jsonl").read_text())
+
+    async def test_guessing(self):
+        await self.member("G4AAA")
+        r = await asyncio.gather(*(self.app("login", call="G4AAA", password=f"guess {i}") for i in range(12))); self.assertEqual(sum("too many" in t for _, t in r), 6); self.assertEqual((await self.app("login", call="G4AAA", password=PW))[0], 403)
+        self.site.wrong = {k: (9, v[1] - 301) for k, v in self.site.wrong.items()}; self.assertEqual((await self.app("login", call="G4AAA", password=PW))[0], 200)
+
+    async def test_radio_settings(self):
+        for bad in ({"host": ""}, {"host": "a b"}, {"bands": []}, {"model": "X"}, {"user": ""}, {"port": "x"}, {"idle": 9999}): self.assertIn("error", await self.do(op="radio", radio={**RADIO, **bad}), bad)
+        await self.do(op="radio", radio={**RADIO, "password": "", "bands": ["14"]}); self.assertEqual((self.site.radio["password"], self.site.radio["bands"]), ("secret", ["14"]))
+
+
+class App(unittest.IsolatedAsyncioTestCase):
+    """The whole chain: panel, app, website and pretend network radio."""
+    async def asyncSetUp(self):
+        self.fake = FakeLan(); self.fake.start(); self.addCleanup(self.fake.close); self.dir = pathlib.Path(tempfile.mkdtemp()); self.site = Site(BOSS)
+        self.site.radio = {**RADIO, "port": self.fake.base}; self.pw = {c: self.site.members.save(None, dict(call=c, licence="Full", role="member", bands=None))[1] for c in ("G4AAA", "G4BBB")}
+        self.s = TestServer(self.site.app()); await self.s.start_server(); self.addAsyncCleanup(self.s.close); self.url = f"http://127.0.0.1:{self.s.port}"
+
+    async def panel(self, n):
+        d = self.dir / n; d.mkdir(); (d / "config.json").write_text('{"radios": []}'); hub = Hub({**DEFAULTS, "radios": []}, audio=False, path=d / "config.json"); c = TestClient(TestServer(hub.app())); await c.start_server(); self.addAsyncCleanup(c.close); o = f"http://{c.server.host}:{c.server.port}"
+        r = await (await c.post("/api/radios", json=dict(op="save", old=None, radio=dict(name="", club=self.url)), headers={"Origin": o})).json(); self.assertEqual([x["name"] for x in r["radios"]], ["Club"], r)
+        ws = await c.ws_connect("/ws", headers={"Origin": o}); ws.hub, ws.dir = hub, d; return ws
+
+    async def until(self, ws, test, t=20):
+        async with asyncio.timeout(t):
+            while True:
+                m = await ws.receive(); self.assertFalse(m.type.name.startswith("CLOS")); self.assertNotIn("secret", str(m.data))
+                if isinstance(m.data, str) and test(d := json.loads(m.data)): return d
+
+    async def login(self, ws, call):
+        stage = lambda s: lambda d: d.get("club", {}).get("stage") == s
+        await self.until(ws, stage("login")); await ws.send_json({"c": "club", "v": {"op": "login", "call": call, "password": "wrong"}}); self.assertIn("not right", (await self.until(ws, lambda d: d["t"] == "refused"))["why"])
+        await ws.send_json({"c": "club", "v": {"op": "login", "call": call, "password": self.pw[call]}}); await self.until(ws, stage("password")); await ws.send_json({"c": "club", "v": {"op": "password", "old": self.pw[call], "new": PW}}); await self.until(ws, stage("ready"))
+    async def connect(self, ws): await ws.send_json({"c": "club", "v": {"op": "connect"}})
+
+    async def test_everything(self):
+        a, b = await self.panel("a"), await self.panel("b"); online = lambda d: d.get("online"); offline = lambda d: d.get("online") is False; note = lambda t: lambda d: t in d.get("club", {}).get("note", "")
+        await self.login(a, "G4AAA"); await self.login(b, "G4BBB"); await asyncio.sleep(.5); self.assertFalse([x for x in self.fake.log if x[0] == "login"])      # nothing until CONNECT
+        await self.connect(a); await self.until(a, online); await a.send_json({"c": "freq", "v": 7_074_000}); self.assertIn("that band", (await self.until(a, lambda d: d["t"] == "refused"))["why"])
+        await a.send_json({"c": "freq", "v": 21_074_000}); await self.until(a, lambda d: d.get("freq") == 21_074_000)
+        await self.connect(b); await self.until(b, note("in use by G4AAA")); n = len([x for x in self.fake.log if x[0] == "login"]); self.assertEqual(n, 1)
+        for f in a.dir.rglob("*"): self.assertNotIn("secret", f.read_text()); self.assertNotIn(PW, f.read_text())
+        self.site.members.note("", "x"); self.site.end("by an administrator"); link = next(iter(a.hub.rigs.values())).club; link.every = 1; await self.until(a, note("your turn")); self.assertTrue(await asyncio.to_thread(wait, lambda: ("bye", 0) in self.fake.log))
+        await self.connect(b); await self.until(b, online); await b.send_json({"c": "club", "v": {"op": "disconnect"}}); await self.until(b, lambda d: d.get("club", {}).get("stage") == "ready"); self.assertIsNone(self.site.lent)
+        with unittest.mock.patch("shackpanel.radio.LINGER", .3):                    # closing the panel gives the radio back
+            await self.connect(a); await self.until(a, online); self.assertTrue(self.site.lent); await a.close(); self.assertTrue(await asyncio.to_thread(wait, lambda: self.site.lent is None, 8))
+
+    async def test_website_goes_away_and_idle(self):
+        a = await self.panel("a"); await self.login(a, "G4AAA"); link = next(iter(a.hub.rigs.values())).club; note = lambda t: lambda d: t in d.get("club", {}).get("note", "")
+        await self.connect(a); await self.until(a, lambda d: d.get("online")); link.radio.used -= 3601; await self.until(a, note("nothing was touched")); self.assertTrue(await asyncio.to_thread(wait, lambda: self.site.lent is None))
+        with unittest.mock.patch("shackpanel.club.SILENT", 3):
+            await self.connect(a); await self.until(a, lambda d: d.get("online")); link.every = 1; await self.s.close(); await self.until(a, note("lost touch")); self.assertTrue(await asyncio.to_thread(wait, lambda: link.port is None))
+        await self.connect(a); await self.until(a, note("cannot be reached"))
+
+
+if __name__ == "__main__": unittest.main()

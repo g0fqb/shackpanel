@@ -80,6 +80,7 @@ class Radio(threading.Thread):
         self.stopping = self.hold = False
         self.port = None
         self.users, self.idle_since = 0, -1e9
+        self.limits, self.used = None, time.monotonic()     # club radios: [(from Hz, to Hz)] allowed, and when last worked
 
     # ---- called from other threads
     def command(self, name, value):
@@ -91,6 +92,7 @@ class Radio(threading.Thread):
             self._build(name, value)        # raises ValueError if not acceptable
         if not self.state["online"]:
             raise ValueError("radio is not connected")
+        self.used = time.monotonic()
         with self.lock:
             self.pending.pop(name, None)
             self.pending[name] = value
@@ -100,6 +102,8 @@ class Radio(threading.Thread):
         """For ports.py: passes on one command it has approved. Returns the radio's reply, or None."""
         if not self.state["online"]:
             return None
+        if change:
+            self.used = time.monotonic()
         f = Future()
         self.requests.append((body, change, f))
         try:
@@ -107,6 +111,28 @@ class Radio(threading.Thread):
         except TooSlow:
             f.cancel()
             return None
+
+    def allows(self, hz):
+        """Whether the club's rules let this frequency be used. No rules: always."""
+        return self.limits is None or any(lo <= hz <= hi for lo, hi in self.limits)
+
+    def _change(self, body):
+        """A change asked for by another program, kept within the club's bands."""
+        hz = civ.freq_value(body[1:6]) if body[0] == 0x05 else civ.freq_value(body[2:7]) if body[0] == 0x25 else None
+        if hz is not None and not self.allows(hz):
+            return b"\xfa"
+        before = self.state.get("freq", 0)
+        r = self.ask(body)
+        if self.limits is not None and body[0] == 0x07:     # it may have moved to a VFO left on another band
+            self._read("freq")
+            if self.allows(before) and not self.allows(self.state.get("freq", 0)):
+                back = {0x00: 0x01, 0x01: 0x00, 0xB0: 0xB0, 0xD0: 0xD1, 0xD1: 0xD0}.get(body[1])
+                if back is not None:
+                    self.ask(bytes([0x07, back]))
+                else:
+                    self.ask(self._build("freq", before))
+                return b"\xfa"
+        return r
 
     def _requests(self):
         while self.requests:
@@ -119,7 +145,7 @@ class Radio(threading.Thread):
                     if self.state.get("tx"):
                         f.set_result(b"\xfa")
                         continue
-                f.set_result(self.ask(body))
+                f.set_result(self._change(body) if change else self.ask(body))
             except BaseException:
                 f.set_result(None)
                 raise
@@ -147,6 +173,8 @@ class Radio(threading.Thread):
             hz = int(value)
             if not any(lo <= hz <= hi for lo, hi in self.m["ranges"]):
                 raise ValueError("frequency out of range")
+            if not self.allows(hz):
+                raise ValueError("the club radio may not be used on that band")
             return b"\x25\x00" + civ.freq_bytes(hz)
         if name == "mode":
             mode, data, fil = value["mode"], int(value["data"]), int(value["filter"])
@@ -162,6 +190,9 @@ class Radio(threading.Thread):
         if name == "band":
             if value not in [b[1] for b in self.m["bands"]]:
                 raise ValueError("bad band")
+            lo, hi = next(b[2:4] for b in self.m["bands"] if b[1] == value)
+            if self.limits is not None and not any(a < hi * 1e6 and b > lo * 1e6 for a, b in self.limits):
+                raise ValueError("the club radio may not be used on that band")
             return b"\x1a\x01" + civ.bcd(value, 1) + b"\x01"
         if name not in CONTROLS:
             raise ValueError("unknown control")
@@ -279,17 +310,26 @@ class Radio(threading.Thread):
             for what in ("freq", "mode", "subfreq", "submode"):
                 self._read(what)
             return
+        before = self.state.get("freq", 0)
         r = self.ask(self._build(name, value))
         if name == "band":
             # reply: 1A 01 band reg, freq(5), mode, filter, data in the high half of the next byte
             if not r or len(r) < 12:
                 return
             hz, mode = civ.freq_value(r[4:9]), civ.MODES.get(r[9])
+            if not self.allows(hz):         # the radio last used this band outside the part allowed
+                lo, hi = next(b[2:4] for b in self.m["bands"] if b[1] == value)
+                hz = next(a for a, b in self.limits if a < hi * 1e6 and b > lo * 1e6)
             self._tune(hz)
             if mode in self.m["modes"]:
                 self.ask(self._build("mode", {"mode": mode, "filter": r[10], "data": min(self.m["data"], r[11] >> 4 if self.m["data_high"] else r[11] & 15)}))
         elif r != b"\xfb":
             log.warning("radio refused %s=%s", name, value)
+        elif name == "swap" and self.limits is not None:
+            self._read("freq")
+            if self.allows(before) and not self.allows(self.state.get("freq", 0)):
+                log.info("the other VFO is on a band the club does not allow: put back")
+                self.ask(self._build("swap", None))
         for what in {"band": ("freq", "mode", "subfreq", "submode"), "swap": ("freq", "mode", "subfreq", "submode")}.get(name, (name,)):
             self._read(what)
 
@@ -359,7 +399,10 @@ class Radio(threading.Thread):
                             break
                         name = next(iter(self.pending))
                         value = self.pending.pop(name)
-                    self._apply(name, value)
+                    try:
+                        self._apply(name, value)
+                    except ValueError as e:     # the club's rules changed since it was asked for
+                        log.info("ignored %s: %s", name, e)
                 self._requests()
                 what = ("smeter", slow[(n // 2) % len(slow)], "freq", slow[(n // 2) % len(slow)])[n % 4]
                 n += 1
