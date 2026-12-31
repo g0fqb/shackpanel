@@ -30,6 +30,14 @@ class Decimator:
 _lock, _open = threading.Lock(), set()
 
 
+def refresh(sd):
+    """Look for sound devices again, as they come and go. It would stop any sound now playing, so only when there is
+    none. Call with _lock held."""
+    if not _open:
+        sd._terminate()
+        sd._initialize()
+
+
 class Audio(threading.Thread):
     def __init__(self, device, wanted, on_audio, on_status):
         super().__init__(daemon=True, name="audio")
@@ -51,12 +59,8 @@ class Audio(threading.Thread):
         raise RuntimeError(f"sound device '{self.device}' not found")
 
     def _start(self, sd, block):
-        """Look for sound devices again, as they come and go with the radios, then start ours. Looking again
-        would stop another radio's sound, so that part only happens when nothing is playing."""
         with _lock:
-            if not _open:
-                sd._terminate()
-                sd._initialize()
+            refresh(sd)
             i = self._find(sd)
             stream = sd.InputStream(device=i, samplerate=RATE_IN, dtype="int16",
                                     channels=min(2, sd.query_devices(i)["max_input_channels"]),

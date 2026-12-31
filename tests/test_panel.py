@@ -3,6 +3,7 @@ import numpy as np
 from aiohttp.test_utils import TestClient, TestServer
 from shackpanel import civ
 from shackpanel.audio import Decimator
+from shackpanel.cable import Store, Stretch, TARGET
 from shackpanel.demo import FakePort
 from shackpanel.memory import Memories
 from shackpanel.radio import CONTROLS, Radio
@@ -198,6 +199,29 @@ class Lan(unittest.TestCase):
         f = self.fake(); p = self.link(f).open(); f.stop = True; self.assertTrue(wait(lambda: p.error, 9)); self.assertRaises(Exception, p.read, 1)
 
 
+class CableSound(unittest.TestCase):
+    """Sound from a network radio on its way to another program."""
+    def test_pure_and_seamless(self):
+        t = np.arange(32000) / 16000; x = (10000 * np.sin(2 * np.pi * 1500 * t)).astype("<i2")
+        for speed in (1.0, 1.0003):
+            s = Stretch(); y = np.concatenate([s(x[i:i + 320], speed) for i in range(0, 32000, 320)])[1000:-1000]; self.assertAlmostEqual(len(y) + 2000, 96000 / speed, delta=5)
+            n = np.arange(len(y)); w = 2 * np.pi * 1500 * speed / 48000; m = np.column_stack([np.sin(w * n), np.cos(w * n)]); fit, *_ = np.linalg.lstsq(m, y, rcond=None)
+            self.assertAlmostEqual(np.hypot(*fit), 10000, delta=100); self.assertLess(np.std(y - m @ fit), 30)
+
+    def test_clocks_that_differ(self):
+        for ppm in (-150, 150):
+            s, due = Store(), 0.0
+            for i in range(30000):                  # ten minutes
+                s.put(bytes(1280)); due += 960 * (1 + ppm / 1e6); n = int(due); due -= n; s.take(n)
+            self.assertEqual((s.gaps, s.dropped), (0, 0)); self.assertAlmostEqual(s.level, TARGET, delta=.05)
+
+    def test_main_only_and_recovers(self):
+        s = Store(); b = np.column_stack([np.full(320, 1000), np.full(320, -9000)]).astype("<i2").tobytes()
+        self.assertFalse(s.take(480).any()); [s.put(b) for _ in range(15)]; s.take(4800); self.assertTrue((s.take(480) == 1000).all())
+        s.take(48000); self.assertEqual(s.gaps, 1); self.assertFalse(s.take(480).any()); [s.put(b) for _ in range(15)]; self.assertTrue(s.take(480).any())
+        [s.put(b) for _ in range(60)]; self.assertEqual(s.dropped, 1)
+
+
 class Ports(unittest.TestCase):
     """A program on a virtual port, with both ends pretend."""
     class Pipe:
@@ -248,6 +272,10 @@ class Web(unittest.IsolatedAsyncioTestCase):
         for bad in ({"host": "192.168.1"}, {"host": "192.168.1.500"}, {"host": "a b"}, {"host": ""}, {"password": ""}, {"model": "X"}, {"host": "10.0.0.1:x"}): self.assertIn("error", await do("save", **{**net, **bad}), bad)
         self.assertEqual(saved()["radios"], [])
         d = await do("save", **net); self.assertNotIn("topsecret", json.dumps(d)); self.assertEqual((d["radios"][0]["name"], saved()["web_port"]), ("Shack", 8610))
+        with unittest.mock.patch("shackpanel.server.list_cables", lambda: [{"ours": "Pretend Cable", "theirs": "x"}]):
+            self.assertIn("error", await do("save", "Shack", **net, cable="Speakers")); d = await do("save", "Shack", **net, cable="Pretend Cable"); self.assertEqual((d["radios"][0]["cable"], saved()["radios"][0]["cable"]), ("Pretend Cable",) * 2)
+            self.assertIn("error", await do("save", **{**net, "name": "Other"}, cable="Pretend Cable"))
+        d = await do("save", "Shack", **net, cable=""); self.assertNotIn("cable", saved()["radios"][0])
         self.assertIn("error", await do("save", **net)); await do("save", model="IC-9700", name="Two")
         ws = await c.ws_connect("/ws?radio=Shack", headers={"Origin": o}); self.assertEqual(json.loads((await ws.receive()).data)["model"], "Shack")
         d = await do("save", "Shack", **{**net, "name": "Home", "host": "192.168.1.6:50011", "password": ""}); self.assertEqual([r["name"] for r in d["radios"]], ["Home", "Two"])

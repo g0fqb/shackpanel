@@ -23,6 +23,7 @@ from aiohttp import WSMsgType, web
 
 from . import __version__
 from .audio import RATE, Audio
+from .cable import Cable, list_cables
 from .lan import LanPort
 from .memory import Memories
 from .models import MODELS
@@ -34,7 +35,8 @@ WEB = Path(__file__).resolve().parent / "web"
 LOCAL = {"localhost", "127.0.0.1"}
 # a radio may also have "port" and "audio", for when they cannot be found automatically,
 # "share" lists the virtual COM ports other programs use to reach it,
-# or "host", "user" and "password" to use its network socket instead of USB, and a "name" for its button
+# or "host", "user" and "password" to use its network socket instead of USB, and a "name" for its button.
+# With "host" it may have "cable", the virtual audio cable its sound is played into for other programs
 DEFAULTS = dict(radios=[{"model": "IC-7610"}, {"model": "IC-9700"}], listen="127.0.0.1", web_port=8610, password_hash="")
 STOP_KEY = ROOT / "logs" / "stop.key"
 log = logging.getLogger("server")
@@ -96,7 +98,7 @@ def lan_port(cfg, on_audio, on_status):
                    MODELS[cfg["model"]]["receivers"] == 2, on_audio, on_status)
 
 
-def checked_radio(d, kept, free=()):
+def checked_radio(d, kept, free=(), free_cables=()):
     """A radio's details from the Radios page, made safe to save. `kept` is what is saved for it already."""
     text = lambda k, n: " ".join(str(d.get(k) or "").split())[:n]           # noqa: E731
     model = d.get("model")
@@ -124,6 +126,10 @@ def checked_radio(d, kept, free=()):
     new |= {"host": host, "user": text("user", 16), "password": str(d.get("password") or "")[:16] or kept.get("password", "")}
     if port and int(port) != 50001:
         new["control_port"] = int(port)
+    if cable := d.get("cable"):
+        if cable not in free_cables:
+            raise ValueError("that sound cable is not available")
+        new["cable"] = cable
     if not new["user"] or not new["password"]:
         raise ValueError("the network username and password are both needed")
     if not (new["user"] + new["password"]).isascii():
@@ -143,12 +149,15 @@ class Rig:
         self.audio_state = {"audio": False, "audioproblem": ""}
         self.audio = Audio(cfg.get("audio") or MODELS[self.model]["audio"], self.radio.wanted,
                            self.on_audio, self.on_audio_status) if audio else None
+        self.cable = Cable(cfg["cable"]) if cfg.get("cable") and cfg.get("host") else None
         self.shares = [Share(p, self.radio) for p in cfg.get("share", [])]
 
     def start(self):
         self.radio.start()
         if self.audio:
             self.audio.start()
+        if self.cable:
+            self.cable.start()
         for s in self.shares:
             s.start()
 
@@ -161,6 +170,9 @@ class Rig:
         if self.audio:
             self.audio.stopping = True
         await asyncio.to_thread(self.radio.join, 5)
+        if self.cable:
+            self.cable.stop()
+            await asyncio.to_thread(self.cable.join, 4)
         await self.hang_up()
 
     async def hang_up(self):
@@ -169,7 +181,11 @@ class Rig:
 
     # these arrive on other threads
     def on_state(self, delta): self._post("state", json.dumps({"t": "state", **delta}))
-    def on_audio(self, pcm): self._post("audio", b"\x02\x00" + pcm)
+
+    def on_audio(self, pcm):
+        if self.cable:
+            self.cable.feed(pcm)
+        self._post("audio", b"\x02\x00" + pcm)
 
     def on_scope(self, rx, lo, hi, oor, pts):
         self._post("scope", struct.pack("<BBBBII", 1, rx, oor, 0, lo, hi) + pts)
@@ -219,11 +235,14 @@ class Hub:
         def address(c):
             return c["host"] + (f":{c['control_port']}" if "control_port" in c else "")
         return web.json_response({"local": req.remote in ("127.0.0.1", "::1"), "models": list(MODELS), "pairs": list(pairs()), "windows": sys.platform == "win32", "radios": [
-            {"name": name, "share": {s.theirs: s.status() for s in r.shares}, "model": r.model, "host": address(r.cfg) if r.cfg.get("host") else "", "user": r.cfg.get("user", ""),
+            {"name": name, "share": {s.theirs: s.status() for s in r.shares}, "cable": r.cfg.get("cable", ""), "cablestatus": r.cable.status() if r.cable else "", "model": r.model, "host": address(r.cfg) if r.cfg.get("host") else "", "user": r.cfg.get("user", ""),
              "has_password": bool(r.cfg.get("password"))} for name, r in self.rigs.items()]})
 
     async def radios_get(self, req):
         return self.radio_list(req)
+
+    async def cables_get(self, _):
+        return web.json_response([] if self.fake else await asyncio.to_thread(list_cables))
 
     async def radios_post(self, req):
         # only at this computer, and only from our own page
@@ -241,7 +260,12 @@ class Hub:
                     return self.radio_list(req)
                 taken = [p for n, r in self.rigs.items() if n != old for p in r.cfg.get("share", [])]
                 free = [p for p in pairs() if p not in taken]
-                new = checked_radio(d["radio"], self.rigs[old].cfg if old else {}, free)
+                cable = d["radio"].get("cable")
+                cables = {self.rigs[old].cfg.get("cable")} if old else set()
+                if cable and cable not in cables:
+                    cables |= {c["ours"] for c in await asyncio.to_thread(list_cables)}
+                    cables -= {r.cfg.get("cable") for n, r in self.rigs.items() if n != old}
+                new = checked_radio(d["radio"], self.rigs[old].cfg if old else {}, free, cables)
                 if d["op"] == "test":
                     return web.json_response({"result": await self.test_radio(new)})
                 if new["name"] != old and new["name"] in self.rigs:
@@ -337,6 +361,7 @@ class Hub:
         app.router.add_get("/setup", self.setup)
         app.router.add_get("/api/radios", self.radios_get)
         app.router.add_post("/api/radios", self.radios_post)
+        app.router.add_get("/api/cables", self.cables_get)
         app.router.add_get("/ws", self.ws)
         app.router.add_post("/stop", self.stop_request)
         app.router.add_static("/", WEB)

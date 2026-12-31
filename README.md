@@ -78,6 +78,16 @@ Several programs can share the radio through virtual COM ports.
 
 ShackPanel must be running. Anything that would transmit is refused in this version.
 
+**Sound.** A radio on a USB lead has its own sound device, so choose that in the other program as usual.
+For a radio on the network, ShackPanel can play its sound into a virtual audio cable:
+
+1. Install the free [VB-CABLE](https://vb-audio.com/Cable/) (Windows) or [BlackHole](https://existential.audio/blackhole/) (Mac).
+2. On the **Radios** page press **Edit** on the radio, choose the cable, and press **Save**.
+3. In WSJT-X or JTDX choose the sound input named under the box, such as *CABLE Output*.
+
+On a two-receiver radio this is MAIN. On a Mac there are no virtual COM ports yet, so keep the panel open and set the
+frequency by hand in the other program.
+
 ## Trying it out for us
 
 This is an early version and reports are welcome, good or bad. Please say which radio, Mac or Windows, network or USB,
@@ -90,8 +100,7 @@ and what any message on the screen said. Use the [Issues](https://github.com/g0f
 **Not there yet**
 
 - Transmit.
-- Data programs such as WSJT-X can follow the radio (below), but cannot transmit. For a radio on the network they also
-  have no sound yet; for a radio on a USB lead they use its own sound device as usual.
+- Data programs such as WSJT-X can follow the radio (below), but cannot transmit.
 - MAIN and SUB as two full receivers, separate logins for different people, and a Raspberry Pi version.
 
 ## For developers

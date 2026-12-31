@@ -1,6 +1,6 @@
 "use strict";
 const $ = id => document.getElementById(id);
-let info = null, old = null, named = false;
+let info = null, old = null, named = false, cables = [];
 
 async function call(body) {
   let r;
@@ -24,6 +24,7 @@ function show(d) {
     text.append(line("b", r.name), line("small", r.model + ", " + (r.host ? "network, " + r.host : "USB lead")));
     const ports = Object.entries(r.share || {}).map(([p, s]) => p + " " + s).join(", ");
     if (ports) text.append(line("small", "Other programs: " + ports));
+    if (r.cable) text.append(line("small", "Sound to " + r.cable + ": " + r.cablestatus));
     row.append(text, button("OPEN", () => { localStorage.radio = r.name; location.href = "/"; }));
     if (d.local) {
       row.append(button("EDIT", () => edit(r)));
@@ -43,6 +44,24 @@ function suggest() {
   let n = base; for (let i = 2; taken.includes(n); i++) n = base + " " + i;
   $("name").value = n;
 }
+function cableHelp() {
+  const c = cables.find(c => c.ours === $("cable").value);
+  $("cablehelp").textContent = c ? "In WSJT-X or JTDX, choose " + c.theirs + " as the sound input."
+    : $("cable").value ? "This cable cannot be found on this computer at the moment."
+    : cables.length ? "Lets WSJT-X, JTDX and similar programs hear this radio."
+    : "This needs a virtual audio cable: the free " + (info.windows ? "VB-CABLE" : "BlackHole") + ". Install it, then open this again.";
+}
+async function listCables(r) {
+  const fill = () => {
+    const used = Object.fromEntries(info.radios.filter(x => x !== r && x.cable).map(x => [x.cable, x.name]));
+    const now = $("cable").value || r?.cable || "", names = [...new Set([...cables.map(c => c.ours), ...(r?.cable ? [r.cable] : [])])];
+    $("cable").replaceChildren(new Option("Off", ""), ...names.map(n => Object.assign(new Option(n + (used[n] ? " (used for " + used[n] + ")" : ""), n), { disabled: !!used[n] })));
+    $("cable").value = now; cableHelp();
+  };
+  $("cable").replaceChildren(); fill();
+  try { const got = await (await fetch("/api/cables")).json(); if (Array.isArray(got)) cables = got; } catch {}
+  if ($("dlg").open && old === (r ? r.name : null)) { const off = $("cable").dataset.touched && !$("cable").value; fill(); if (off) { $("cable").value = ""; cableHelp(); } }
+}
 function edit(r) {
   old = r ? r.name : null; named = !!r;
   $("title").textContent = r ? "Edit " + r.name : "Add a radio";
@@ -58,11 +77,12 @@ function edit(r) {
   $("ports").hidden = !info.windows;
   $("porthelp").textContent = info.pairs.length ? "Tick one port for each program, then choose that port and this radio in WSJT-X, JTDX or your logger. They cannot transmit yet."
     : "This needs virtual COM ports, made with the free com0com program. ShackPorts can set them up.";
-  $("net").hidden = $("how").value !== "net"; say(""); suggest(); $("dlg").showModal();
+  $("net").hidden = $("sound").hidden = $("how").value !== "net"; say(""); suggest(); $("dlg").showModal();
+  delete $("cable").dataset.touched; listCables(r);
 }
 async function submit(op) {
   const net = $("how").value === "net", radio = { model: $("model").value, name: $("name").value, share: [...$("portlist").querySelectorAll("input:checked")].map(c => c.value) };
-  if (net) Object.assign(radio, { host: $("host").value, user: $("user").value, password: $("password").value });
+  if (net) Object.assign(radio, { host: $("host").value, user: $("user").value, password: $("password").value, cable: $("cable").value });
   for (const id of ["test", "save"]) $(id).disabled = true;
   say(op === "test" ? "Trying it. This can take up to half a minute..." : "Saving...");
   try {
@@ -73,10 +93,11 @@ async function submit(op) {
 }
 $("add").onclick = () => edit(null);
 $("model").onchange = suggest;
-$("how").onchange = () => { $("net").hidden = $("how").value !== "net"; suggest(); };
+$("cable").onchange = () => { $("cable").dataset.touched = "1"; cableHelp(); };
+$("how").onchange = () => { $("net").hidden = $("sound").hidden = $("how").value !== "net"; suggest(); };
 $("name").oninput = () => named = true;
 $("test").onclick = () => submit("test");
 $("cancel").onclick = () => $("dlg").close();
 $("form").onsubmit = e => { e.preventDefault(); submit("save"); };
-setInterval(async () => { if (info?.radios.some(r => Object.keys(r.share || {}).length) && !$("dlg").open && ![...document.querySelectorAll(".radio button")].some(b => b.textContent === "SURE?")) try { show(await call()); } catch {} }, 4000);
+setInterval(async () => { if (info?.radios.some(r => r.cable || Object.keys(r.share || {}).length) && !$("dlg").open && ![...document.querySelectorAll(".radio button")].some(b => b.textContent === "SURE?")) try { show(await call()); } catch {} }, 4000);
 call().then(show).catch(e => $("note").textContent = e.message);
