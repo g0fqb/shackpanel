@@ -93,7 +93,7 @@ frequency by hand in the other program.
 If your club runs a ShackPanel website for its radio, you need only its address and a login. The club gives you both.
 
 1. On the **Radios** page press **Add a radio**, choose *Club radio*, type the website's address and press **Save**.
-2. Press **Open** and log in with your callsign. The first time, you choose your own password.
+2. Press **Open** and log in with your callsign. The first time, you choose your own password. That computer then stays logged in for 90 days.
 3. Press **Connect**. If someone else has the radio, it says who. Press **Disconnect** when you have finished.
 
 You can only tune to the bands the club allows. Closing the panel also gives the radio back.

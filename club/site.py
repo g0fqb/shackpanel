@@ -129,7 +129,7 @@ class Site:
     def address(self, req):
         return (self.proxy and req.headers.get("X-Real-IP")) or req.remote
 
-    async def check(self, req, call, password):
+    async def check(self, req, call, password, kind):
         """A session for the right callsign and password. Raises ValueError otherwise."""
         now, who = time.monotonic(), self.address(req)
         self.wrong = {k: v for k, v in self.wrong.items() if now - v[1] < BARRED}
@@ -141,7 +141,7 @@ class Site:
         async with self.login_lock:
             if call:
                 good = await asyncio.to_thread(self.members.check, call, password)
-                session = good and self.members.session(good)
+                session = good and self.members.session(good, kind)
             else:
                 good = ""
                 session = await asyncio.to_thread(password_ok, password, self.admin_hash) and self.admin_token
@@ -153,14 +153,14 @@ class Site:
         self.members.note(good, "logged in")
         return session
 
-    def who(self, session):
+    def who(self, session, kind):
         if not session.isascii():
             return None
-        return OWNER if hmac.compare_digest(session, self.admin_token) else self.members.from_session(session)
+        return OWNER if hmac.compare_digest(session, self.admin_token) else self.members.from_session(session, kind)
 
     def bearer(self, req):
         """The member whose app this is."""
-        user = self.who(req.headers.get("Authorization", "").removeprefix("Bearer "))
+        user = self.who(req.headers.get("Authorization", "").removeprefix("Bearer "), "app")
         if not user or not user["call"]:
             raise web.HTTPUnauthorized(text="please log in again")
         if user["must_change"]:
@@ -172,26 +172,26 @@ class Site:
         if not str(d.get("call") or "").strip():
             raise web.HTTPForbidden(text="your callsign is needed")
         try:
-            session = await self.check(req, d["call"], d.get("password"))
+            session = await self.check(req, d["call"], d.get("password"), "app")
         except ValueError as e:
             raise web.HTTPForbidden(text=str(e)) from None
-        return web.json_response({"session": session, **self.members.from_session(session)})
+        return web.json_response({"session": session, **self.members.from_session(session, "app")})
 
     async def app_password(self, req):
         d = await req.json()
-        user = self.who(req.headers.get("Authorization", "").removeprefix("Bearer "))
+        user = self.who(req.headers.get("Authorization", "").removeprefix("Bearer "), "app")
         if not user or not user["call"]:
             raise web.HTTPUnauthorized(text="please log in again")
         try:
-            return web.json_response({"session": await self.change(user["call"], d.get("old"), d.get("new"))})
+            return web.json_response({"session": await self.change(user["call"], d.get("old"), d.get("new"), "app")})
         except ValueError as e:
             raise web.HTTPForbidden(text=str(e)) from None
 
-    async def change(self, call, old, new):
+    async def change(self, call, old, new, kind):
         async with self.login_lock:
             await asyncio.to_thread(self.members.change_password, call, str(old or "")[:200], str(new or ""))
         self.members.note(call, "chose a new password")
-        return self.members.session(call)
+        return self.members.session(call, kind)
 
     # ---- pages
     def cookie(self, session):
@@ -219,7 +219,7 @@ class Site:
     async def login(self, req):
         d = await req.post()
         try:
-            session = await self.check(req, d.get("call"), d.get("password"))
+            session = await self.check(req, d.get("call"), d.get("password"), "web")
         except ValueError as e:
             return self.page(LOGIN, f"<p class=bad>{str(e).capitalize()}.</p>")
         raise self.cookie(session)
@@ -231,7 +231,7 @@ class Site:
         try:
             if d.get("new") != d.get("again"):
                 raise ValueError("the two new passwords did not match")
-            session = await self.change(user["call"], d.get("old"), d.get("new"))
+            session = await self.change(user["call"], d.get("old"), d.get("new"), "web")
         except ValueError as e:
             return self.page(CHANGE, user["call"], f"<p class=bad>{str(e).capitalize()}.</p>", action="/password")
         if user["role"] == "admin":
@@ -310,7 +310,7 @@ class Site:
             origin = req.headers.get("Origin")
             if req.method == "POST" and origin and origin.split("://")[-1] != req.host:
                 raise web.HTTPForbidden()   # another web site, using this browser's login
-            user = req["user"] = self.who(req.cookies.get("club", ""))
+            user = req["user"] = self.who(req.cookies.get("club", ""), "web")
             if req.path in ADMIN and (not user or user["role"] != "admin" or user.get("must_change")):
                 raise web.HTTPUnauthorized()
             try:

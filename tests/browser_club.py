@@ -4,10 +4,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from aiohttp import web
 from playwright.sync_api import sync_playwright
+import club.site
 from club.site import Site
 from shackpanel.server import DEFAULTS, Hub
 from tests.fake_lan import FakeLan
 out, W = sys.argv[1], "http://localhost:8660/"
+club.site.BEAT = 2            # seconds, so the test is quick
 radio = FakeLan(); radio.start(); T = Path(tempfile.mkdtemp())
 def hub(n): (T / n).mkdir(); (T / n / "config.json").write_text('{"radios": []}'); return Hub({**DEFAULTS, "radios": []}, audio=False, path=T / n / "config.json")
 
@@ -38,5 +40,5 @@ with sync_playwright() as p:
     a, m = apps.values(); a.click("#cgo"); a.wait_for_selector("#rig:not(.off)"); a.wait_for_timeout(1500); print("bands shown:", [x.inner_text() for x in a.locator("#bands button:visible").all()], "|", a.inner_text("#rights"))
     a.screenshot(path=out + "/c_on.png"); m.click("#cgo"); m.wait_for_selector("text=In use by G4AAA since"); print(m.inner_text("#why")); m.screenshot(path=out + "/c_busy.png")
     boss.wait_for_selector("text=In use by G4AAA"); boss.screenshot(path=out + "/c_admin.png", full_page=True); a.click("#leave"); a.wait_for_selector("text=ready to connect"); m.click("#cgo"); m.wait_for_selector("#rig:not(.off)"); print("second member:", m.inner_text("#rights"))
-    boss.click("button:has-text('END THEIR TURN')"); boss.click("text=SURE?"); m.wait_for_selector("text=Your turn on the radio has ended", timeout=30000); print(m.inner_text("#why")); boss.set_viewport_size({"width": 400, "height": 800}); boss.screenshot(path=out + "/c_phone.png")
+    boss.click("button:has-text('END THEIR TURN')"); boss.click("text=SURE?"); m.wait_for_selector("text=Your turn on the radio has ended"); print(m.inner_text("#why")); boss.set_viewport_size({"width": 400, "height": 800}); boss.screenshot(path=out + "/c_phone.png")
     print("browser errors", errs); b.close()

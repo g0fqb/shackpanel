@@ -17,7 +17,8 @@ from shackpanel.passwords import hash_password, password_ok
 
 log = logging.getLogger("members")
 LICENCES, ROLES, RULES = ("Foundation", "Intermediate", "Full"), ("member", "admin"), ("club", "own")
-SESSION = 7 * 86400
+SESSION = {"web": 7 * 86400, "app": 90 * 86400}        # how long a login lasts in a browser, and in a member's ShackPanel
+TEMPORARY = 7 * 86400                                   # a temporary password not used by then stops working
 LOG_KEEP = 500
 # band: [(from Hz, to Hz, most watts for Foundation, Intermediate, Full)]
 _K = 1000
@@ -127,22 +128,25 @@ class Members:
             call = ""
         p = self.people.get(call)
         good = password_ok(password, p["hash"] if p else NOBODY)
+        if good and p["must_change"] and time.time() > p.get("expires", 0):
+            raise ValueError("that temporary password has expired. Ask an administrator for a new one")
         return call if good and p and p["active"] else None
 
-    def _sign(self, call, until):
+    def _sign(self, call, until, kind):
         # the password is part of it, so changing the password ends every session
-        return hmac.new(self.key.encode(), f"{call}|{until}|{self.people[call]['hash']}".encode(), "sha256").hexdigest()
+        return hmac.new(self.key.encode(), f"{kind}|{call}|{until}|{self.people[call]['hash']}".encode(), "sha256").hexdigest()
 
-    def session(self, call):
-        until = int(time.time()) + SESSION
-        return f"{call}.{until}.{self._sign(call, until)}"
+    def session(self, call, kind):
+        """A key that stands in for the password. One for the app does not open the website, nor the other way round."""
+        until = int(time.time()) + SESSION[kind]
+        return f"{call}.{until}.{self._sign(call, until, kind)}"
 
-    def from_session(self, cookie):
+    def from_session(self, cookie, kind):
         call, _, rest = cookie.partition(".")
         until, _, sig = rest.partition(".")
         if call not in self.people or not until.isdecimal() or len(until) > 12 or int(until) < time.time() or not sig.isascii():
             return None
-        return self.user(call) if hmac.compare_digest(sig, self._sign(call, until)) else None
+        return self.user(call) if hmac.compare_digest(sig, self._sign(call, until, kind)) else None
 
     # ---- the admin page
     def save(self, old, d):
@@ -162,7 +166,8 @@ class Members:
                 bands = [b for b in BANDS if b in bands]
             was = self.people.get(old, {})
             new = {"name": " ".join(str(d.get("name") or "").split())[:40], "licence": licence, "role": role, "bands": bands,
-                   "active": bool(d.get("active", True)), "hash": was.get("hash"), "must_change": was.get("must_change", True)}
+                   "active": bool(d.get("active", True)), "hash": was.get("hash"), "must_change": was.get("must_change", True),
+                   "expires": was.get("expires", int(time.time()) + TEMPORARY)}
             password = None
             if not new["hash"]:
                 password = temporary()
@@ -175,7 +180,8 @@ class Members:
     def reset(self, call):
         with self.lock:
             password = temporary()
-            self._save({**self.people, call: {**self.people[call], "hash": hash_password(password), "must_change": True}})
+            self._save({**self.people, call: {**self.people[call], "hash": hash_password(password), "must_change": True,
+                                                 "expires": int(time.time()) + TEMPORARY}})
             return password
 
     def remove(self, call):

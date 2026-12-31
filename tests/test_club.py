@@ -78,6 +78,14 @@ class Website(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.boss.post("/api/admin", json={"op": "end"}, headers={"Origin": "http://evil.example"})).status, 403); self.assertNotIn("secret", await (await self.boss.get("/api/admin")).text())
         self.assertNotIn(PW, "".join(f.read_text() for f in self.dir.iterdir())); self.assertNotIn("secret", (self.dir / "members-log.jsonl").read_text())
 
+    async def test_keys_and_expiry(self):
+        import time; a = await self.member("G4AAA"); until = int(a.split(".")[1]); self.assertAlmostEqual(until, time.time() + 90 * 86400, delta=60); m = self.site.members
+        self.assertTrue(m.from_session(a, "app")); self.assertIsNone(m.from_session(a, "web")); self.assertEqual((await self.app("start", m.session("G4AAA", "web")))[0], 401)
+        with unittest.mock.patch("club.members.time.time", lambda: until + 1): self.assertIsNone(m.from_session(a, "app"))
+        d = await self.do(op="password", old="G4AAA"); self.assertEqual((await self.app("start", a))[0], 401); self.assertEqual((await self.app("login", call="G4AAA", password=PW))[0], 403)
+        m.people["G4AAA"]["expires"] -= 8 * 86400; st, t = await self.app("login", call="G4AAA", password=d["password"]); self.assertEqual(st, 403); self.assertIn("expired", t)
+        d = await self.do(op="password", old="G4AAA"); self.assertEqual((await self.app("login", call="G4AAA", password=d["password"]))[0], 200)
+
     async def test_guessing(self):
         await self.member("G4AAA")
         r = await asyncio.gather(*(self.app("login", call="G4AAA", password=f"guess {i}") for i in range(12))); self.assertEqual(sum("too many" in t for _, t in r), 6); self.assertEqual((await self.app("login", call="G4AAA", password=PW))[0], 403)

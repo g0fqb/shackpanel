@@ -38,12 +38,12 @@ function show(d) {
   $("rule").value = d.rule;
   if (d.password) {
     $("newpass").hidden = false;
-    $("newpass").replaceChildren(make("div", "Temporary password for " + d.for + ":"), make("code", d.password), make("div", "Pass it on now, it is not shown again. They choose their own when they first log in.", "dim"));
+    $("newpass").replaceChildren(make("div", "Temporary password for " + d.for + ":"), make("code", d.password), make("div", "Pass it on now, it is not shown again. It works for 7 days. They choose their own when they first log in.", "dim"));
   }
   $("list").replaceChildren(...d.members.map(m => {
     const row = make("div", "", "radio" + (m.active ? "" : " gone")), text = make("div", "");
     text.append(make("b", m.call + (m.name ? "  " + m.name : "")), make("small", [m.licence, ...(m.role === "admin" ? ["administrator"] : []), ...(m.bands ? ["transmit on " + (m.bands.join(", ") || "no") + " MHz only"] : []),
-      ...(m.active ? [] : ["switched off"]), ...(m.must_change ? ["has not chosen a password yet"] : [])].join(", ")));
+      ...(m.active ? [] : ["switched off"]), ...(m.must_change ? [m.expires * 1000 < Date.now() ? "temporary password has expired" : "temporary password until " + when(m.expires)] : [])].join(", ")));
     row.append(text, button("EDIT", () => edit(m)), sure("NEW PASSWORD", { op: "password", old: m.call }), sure("REMOVE", { op: "remove", old: m.call }));
     return row;
   }));
