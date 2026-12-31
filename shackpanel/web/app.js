@@ -294,11 +294,11 @@ for (let i = 0; i < 256; i++) {
 const strip = document.createElement("canvas");
 function waterfall() {
   const [g, w, h, k] = fit($("fall")), n = sweep.pts.length, row = Math.max(1, Math.round(k)), was = waterfall.was;
-  let dx = 0;
-  if (was && was.hi - was.lo === sweep.hi - sweep.lo) dx = Math.round((was.lo - sweep.lo) / (sweep.hi - sweep.lo) * w);
-  else if (was) { g.fillStyle = "#000"; g.fillRect(0, 0, w, h); }
+  // Like the radio's own: the past stays put as you tune, so a signal draws a slanting line. Start afresh on a new span or band.
+  const span = sweep.hi - sweep.lo;
+  if (was && (was.hi - was.lo !== span || Math.abs(was.lo - sweep.lo) >= span)) { g.fillStyle = "#000"; g.fillRect(0, 0, w, h); }
   waterfall.was = sweep;
-  g.globalCompositeOperation = "copy"; g.drawImage($("fall"), dx, row); g.globalCompositeOperation = "source-over";
+  g.globalCompositeOperation = "copy"; g.drawImage($("fall"), 0, row); g.globalCompositeOperation = "source-over";
   strip.width = n; strip.height = 1;
   const s = strip.getContext("2d"), im = s.createImageData(n, 1), px = new Uint32Array(im.data.buffer);
   for (let i = 0; i < n; i++) px[i] = PAL[sweep.pts[i]];
