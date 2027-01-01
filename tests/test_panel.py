@@ -275,7 +275,15 @@ class Lan(unittest.TestCase):
         with self.assertRaisesRegex(Refused, "username or password"): self.link(self.fake(), "wrong").open()
 
     def test_in_use(self):
-        with self.assertRaisesRegex(Refused, "in use by another computer .SHACK-PC"): self.link(self.fake(busy=b"SHACK-PC")).open()
+        with self.assertRaisesRegex(Refused, "in use by SHACK-PC"): self.link(self.fake(busy=b"SHACK-PC")).open()
+
+    def test_says_who_has_it(self):
+        def why(busy, who="", stuck=False):
+            f = self.fake(busy=busy, stuck=stuck); p = LanPort("127.0.0.1", f.base, "me", "secret", True, lambda p: None, lambda ok, why: None, who); self.addCleanup(p.close)
+            with self.assertRaises(Refused) as e: p.open()
+            self.assertEqual([d for w, d in f.log if w == "login"][0][0x60:0x70].rstrip(b"\0").decode(), who or "ShackPanel"); return str(e.exception)
+        self.assertEqual(why(b"G4TSN", "G0FQB"), "in use by G4TSN"); self.assertIn("no callsign set", why(b"ShackPanel", "G0FQB"))
+        self.assertIn("another ShackPanel, or your own", why(b"ShackPanel", stuck=True)); self.assertIn("still in use by G0FQB", why(b"G0FQB", "G0FQB", stuck=True))
 
     def test_back_again_after_leaving(self):
         f = self.fake()
@@ -365,6 +373,8 @@ class Web(unittest.IsolatedAsyncioTestCase):
         with unittest.mock.patch("shackpanel.server.list_cables", lambda: [{"ours": "Pretend Cable", "theirs": "x"}]):
             self.assertIn("error", await do("save", "Shack", **net, cable="Speakers")); d = await do("save", "Shack", **net, cable="Pretend Cable"); self.assertEqual((d["radios"][0]["cable"], saved()["radios"][0]["cable"]), ("Pretend Cable",) * 2)
             self.assertIn("error", await do("save", **{**net, "name": "Other"}, cable="Pretend Cable"))
+        async def say(call): return await (await c.post("/api/radios", json={"op": "callsign", "callsign": call}, headers={"Origin": o})).json()
+        self.assertIn("error", await say("G0 <x>")); self.assertEqual(((await say(" g0fqb "))["callsign"], saved()["callsign"], saved()["radios"][0]["password"]), ("G0FQB", "G0FQB", "topsecret"))
         d = await do("save", "Shack", **net, cable=""); self.assertNotIn("cable", saved()["radios"][0])
         self.assertIn("error", await do("save", **net)); await do("save", model="IC-9700", name="Two")
         ws = await c.ws_connect("/ws?radio=Shack", headers={"Origin": o}); self.assertEqual(json.loads((await ws.receive()).data)["model"], "Shack")

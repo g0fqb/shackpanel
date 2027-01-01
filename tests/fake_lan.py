@@ -5,9 +5,10 @@ from shackpanel.lan import disguise
 
 
 class FakeLan(threading.Thread):
-    def __init__(self, model="IC-7610", user="me", password="secret", loss=0.0, busy=b"", stereo=True):
+    def __init__(self, model="IC-7610", user="me", password="secret", loss=0.0, busy=b"", stereo=True, stuck=False):
         super().__init__(daemon=True)
         self.port, self.user, self.password, self.loss, self.busy, self.stereo = FakePort(model), user, password, loss, busy, stereo
+        self.stuck = stuck
         self.rng = random.Random(1)
         while True:                 # three ports in a row
             self.socks = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(3)]
@@ -81,7 +82,7 @@ class FakeLan(threading.Thread):
             self.send(0, r, tracked=True)
         elif what == 3:
             r = bytearray(0x50)
-            if d[0x72] == 0x10 and not self.stereo: struct.pack_into("<I", r, 0x30, 0xFFFFFFFF)
+            if self.stuck or d[0x72] == 0x10 and not self.stereo: struct.pack_into("<I", r, 0x30, 0xFFFFFFFF)
             else: self.request = d; struct.pack_into(">H", r, 0x42, self.base + 1); struct.pack_into(">H", r, 0x46, self.base + 2)
             self.send(0, r, tracked=True)
         elif what == 1: self.request = None

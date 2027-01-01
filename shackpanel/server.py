@@ -83,9 +83,9 @@ def set_password(path):
     print("Now close ShackPanel's window if it is open, and start it again.")
 
 
-def lan_port(cfg, on_audio, on_status):
+def lan_port(cfg, on_audio, on_status, who=""):
     return LanPort(cfg["host"], cfg.get("control_port", 50001), cfg["user"], cfg["password"],
-                   MODELS[cfg["model"]]["receivers"] == 2, on_audio, on_status)
+                   MODELS[cfg["model"]]["receivers"] == 2, on_audio, on_status, who)
 
 
 def checked_radio(d, kept, free=(), free_cables=()):
@@ -143,7 +143,7 @@ class Rig:
             self.club = ClubLink(cfg["club"], hub.sessions, self.on_audio, self.on_audio_status, self.on_state)
             open_port, audio = self.club.open, False
         elif cfg.get("host") and not open_port:
-            open_port, audio = lambda: lan_port(cfg, self.on_audio, self.on_audio_status).open(), False
+            open_port, audio = lambda: lan_port(cfg, self.on_audio, self.on_audio_status, hub.cfg.get("callsign", "")).open(), False
         self.radio = Radio(self.model, open_port or usb_port(self.model, cfg.get("port")), self.on_state, self.on_scope)
         if self.club:
             self.club.radio, self.radio.hold = self.radio, True     # until the member presses CONNECT
@@ -238,7 +238,7 @@ class Hub:
     def radio_list(self, req):
         def address(c):
             return c["host"] + (f":{c['control_port']}" if "control_port" in c else "")
-        return web.json_response({"local": req.remote in ("127.0.0.1", "::1"), "models": list(MODELS), "pairs": list(pairs()), "windows": sys.platform == "win32", "radios": [
+        return web.json_response({"callsign": self.cfg.get("callsign", ""), "local": req.remote in ("127.0.0.1", "::1"), "models": list(MODELS), "pairs": list(pairs()), "windows": sys.platform == "win32", "radios": [
             {"name": name, "notes": r.cfg.get("notes", ""), "share": {s.theirs: s.status() for s in r.shares}, "cable": r.cfg.get("cable", ""), "cablestatus": r.cable.status() if r.cable else "", "model": r.model, "club": r.cfg.get("club", "").split("://")[-1], "host": address(r.cfg) if r.cfg.get("host") else "", "user": r.cfg.get("user", ""),
              "has_password": bool(r.cfg.get("password"))} for name, r in self.rigs.items()]})
 
@@ -259,6 +259,9 @@ class Hub:
             if old is not None and old not in self.rigs:
                 raise ValueError("that radio is no longer in the list. Reload this page")
             async with self.setup_lock:
+                if d["op"] == "callsign":
+                    self.set_callsign(d["callsign"])
+                    return self.radio_list(req)
                 if d["op"] == "remove":
                     await self.change_radio(old, None)
                     return self.radio_list(req)
@@ -292,19 +295,29 @@ class Hub:
             log.warning("radio setup: %s", e)
             return web.json_response({"error": str(e) or type(e).__name__})
 
+    def write_config(self, **new):
+        if self.path:
+            cfg = json.loads(self.path.read_text(encoding="utf-8-sig")) if self.path.exists() else {}
+            part = self.path.with_suffix(".part")
+            part.touch(0o600)               # it holds the radios' passwords
+            part.write_text(json.dumps(cfg | new, indent=2), encoding="utf-8")
+            os.replace(part, self.path)
+
+    def set_callsign(self, call):
+        """The name a radio gives to anyone else who tries to use it while we have it."""
+        call = str(call or "").strip().upper()
+        if call and not re.fullmatch(r"[A-Z0-9/]{3,16}", call):
+            raise ValueError("a callsign has only letters, numbers and /, up to 16 of them")
+        self.write_config(callsign=call)
+        self.cfg["callsign"] = call
+
     async def change_radio(self, old, new):
         """Swap, add or remove one radio while the others carry on. Saved first, so a failure changes nothing."""
         name = new and new["name"]
         order = [(name if n == old else n, new if n == old else r.cfg) for n, r in self.rigs.items() if new or n != old]
         if new and old is None:
             order.append((name, new))
-        if self.path:
-            cfg = json.loads(self.path.read_text(encoding="utf-8-sig")) if self.path.exists() else {}
-            cfg["radios"] = [c for _, c in order]
-            part = self.path.with_suffix(".part")
-            part.touch(0o600)               # it holds the radios' passwords
-            part.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
-            os.replace(part, self.path)
+        self.write_config(radios=[c for _, c in order])
         gone = self.rigs.get(old)
         rigs = {n: self.rigs.get(n) if c is not new else self.new_rig(c) for n, c in order}
         self.rigs.clear()
@@ -334,7 +347,7 @@ class Hub:
                 if not any(x.radio.port for x in same):
                     break
                 await asyncio.sleep(0.1)
-            port = lan_port(r, lambda pcm: None, lambda ok, why: None)
+            port = lan_port(r, lambda pcm: None, lambda ok, why: None, self.cfg.get("callsign", ""))
 
             def attempt():
                 try:

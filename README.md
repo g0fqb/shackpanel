@@ -44,7 +44,8 @@ You need nothing beforehand, and there is nothing to download from this page.
 2. Close any other remote program, such as wfview. The radio may only accept one at a time.
 3. On the computer, double-click **ShackPanel** on the Desktop. The first time, it opens the **Radios** page.
    Later, press **RADIOS** in the panel to get back to it.
-4. Press **Add a radio** and fill in the form. **Test** tells you whether it works. Then press **Save**.
+4. Type your callsign at the top and press **Save**. Anyone else who tries the radio while you have it is then told it is in use by you.
+5. Press **Add a radio** and fill in the form. **Test** tells you whether it works. Then press **Save**.
 
 You can edit or remove a radio on the same page.
 

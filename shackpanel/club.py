@@ -193,7 +193,8 @@ class ClubLink:
         self._terms(d)
         if fresh:
             threading.Thread(target=self._keep, args=(d["lease"],), daemon=True, name="club").start()
-        port = ClubPort(d["host"], d["port"], d["user"], d["password"], MODELS[d["model"]]["receivers"] == 2, self.on_audio, self.on_audio_status)
+        port = ClubPort(d["host"], d["port"], d["user"], d["password"], MODELS[d["model"]]["receivers"] == 2, self.on_audio, self.on_audio_status,
+                        (self.sessions.all.get(self.site) or {}).get("call", ""))
         port.link = self
         try:
             port.open()

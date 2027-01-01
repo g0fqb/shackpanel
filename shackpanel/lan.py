@@ -17,7 +17,7 @@ import numpy as np
 from .radio import Lost, Refused
 
 log = logging.getLogger("lan")
-WHO = "ShackPanel"
+WHO = "ShackPanel"                       # the name given to the radio when no callsign has been set
 PCM_MONO, PCM_STEREO = 0x04, 0x10
 CODE = bytes.fromhex(        # Icom's letter swap for names and passwords: hides them from a glance, no more
     "475d4c42662023464e57453d6776604162395 92d687e7c657d49297273782 16e5a5e4a3e712c2a543c3a634f43752779"
@@ -145,9 +145,10 @@ class LanPort:
     patience = 0.8                          # seconds to wait for an answer: the radio may be a long way off
     baudrate = 0
 
-    def __init__(self, host, port, user, password, stereo, on_audio, on_status):
+    def __init__(self, host, port, user, password, stereo, on_audio, on_status, who=""):
         self.host, self.port, self.user, self.password = host, port, user, password
         self.where, self.name = "over the network", ""
+        self.who = who.encode("ascii", "ignore").decode()[:16] or WHO      # the radio tells others this is who has it
         self.codec = PCM_STEREO if stereo else PCM_MONO
         self.on_audio, self.on_status = on_audio, on_status
         self.inbox, self.cond, self.error = bytearray(), threading.Condition(), None
@@ -194,7 +195,7 @@ class LanPort:
         c = self.control = self._stream(self.port, "network control port")
         p = c.packet(0x80)
         self._auth(p, 0x00)
-        for at, raw in ((0x40, disguise(self.user)), (0x50, disguise(self.password)), (0x60, WHO.encode())):
+        for at, raw in ((0x40, disguise(self.user)), (0x50, disguise(self.password)), (0x60, self.who.encode())):
             p[at:at + len(raw)] = raw
         c.tracked(p)
         if not self._until(lambda: self.login, 3):
@@ -208,8 +209,8 @@ class LanPort:
         self.name = self.info[0x40:0x60].split(b"\0")[0].decode("ascii", "replace").strip()
         busy = struct.unpack_from("<I", self.info, 0x60)[0]
         who = self.info[0x64:0x74].split(b"\0")[0].decode("ascii", "replace").strip()
-        if busy and who != WHO:
-            raise Refused(f"in use by another computer ({who or 'no name given'})")
+        if busy and who != self.who:
+            raise Refused("in use by another ShackPanel, which has no callsign set" if who == WHO else f"in use by {who or 'another computer, which gave no name'}")
         time.sleep(0.05)
         # Reserve both local ports first, because the radio is told them here
         self.civ_sock, self.audio_sock = Stream(self.host, self.port + 1), Stream(self.host, self.port + 2)
@@ -221,6 +222,9 @@ class LanPort:
             if self.status and struct.unpack_from("<I", self.status, 0x30)[0] != 0xFFFFFFFF and any(self.status[0x42:0x44]):
                 break
         else:
+            if busy:                        # under our own name
+                raise Refused("in use by another ShackPanel, or your own last connection has not cleared yet, which takes about a minute" if who == WHO
+                              else f"still in use by {who}: ShackPanel on another of your computers, or your last connection, which clears in about a minute")
             raise Refused("the radio would not start a connection. Someone may still be connected; it frees itself in a minute")
         ports = struct.unpack_from(">H", self.status, 0x42)[0], struct.unpack_from(">H", self.status, 0x46)[0]
         for s, port, what in zip((self.civ_sock, self.audio_sock), ports, ("control stream", "sound stream")):

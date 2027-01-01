@@ -19,6 +19,10 @@ function show(d) {
   $("back").hidden = !d.radios.length; $("add").hidden = !d.local;
   $("note").textContent = !d.local ? "To change these, open this page on the computer that runs ShackPanel."
     : d.radios.length ? "Changes take effect as soon as you save them." : "No radios yet. Press Add a radio to begin.";
+  $("callform").hidden = !d.local;
+  if (document.activeElement !== $("callsign") && !$("callsign").dataset.touched) $("callsign").value = d.callsign;
+  if (!$("callnote").className.includes("bad")) $("callnote").textContent = d.callsign ? "Anyone else who tries a network radio while you have it is told it is in use by " + d.callsign + "."
+    : "Please fill this in: it tells anyone else who tries a network radio that it is you using it.";
   $("list").replaceChildren(...d.radios.map(r => {
     const row = document.createElement("div"), text = document.createElement("div"); row.className = "radio";
     text.append(line("b", r.name), line("small", r.model + ", " + (r.club ? "club, " + r.club : r.host ? "network, " + r.host : "USB lead")));
@@ -98,6 +102,12 @@ async function submit(op) {
   } catch (e) { say(e.message, "bad"); }
   for (const id of ["test", "save"]) $(id).disabled = false;
 }
+$("callsign").oninput = () => $("callsign").dataset.touched = "1";
+$("callform").onsubmit = async e => {
+  e.preventDefault(); $("callnote").className = "dim";
+  try { const d = await call({ op: "callsign", callsign: $("callsign").value }); delete $("callsign").dataset.touched; $("callsign").blur(); $("callsign").value = d.callsign; show(d); }
+  catch (e) { $("callnote").className = "dim bad"; $("callnote").textContent = e.message; }
+};
 $("add").onclick = () => edit(null);
 $("model").onchange = suggest;
 $("cable").onchange = () => { $("cable").dataset.touched = "1"; cableHelp(); };
