@@ -238,12 +238,13 @@ function toast(t) { $("toast").textContent = t; $("toast").className = "show"; c
 
 function build() {
   $("radios").replaceChildren(...(Object.keys(caps.radios).length > 1 ? Object.keys(caps.radios) : []).map(r => {
-    const b = document.createElement("button"); b.className = "key"; b.textContent = r; b.classList.toggle("on", r === caps.model); b.onclick = () => choose(r); return b;
+    const b = document.createElement("button"); b.className = "key"; b.textContent = r; b.title = caps.notes[r]; b.classList.toggle("on", r === caps.model); b.onclick = () => choose(r); return b;
   }));
   $("bands").replaceChildren(...caps.bands.map(([name, code, lo, hi]) => {
     const b = document.createElement("button"); b.className = "key"; b.textContent = name; b.onclick = () => { if (!locked) send("band", code); };
     b.range = [lo * 1e6, hi * 1e6]; return b;
   }));
+  $("notes").textContent = [caps.model.includes(caps.kind) ? "" : caps.kind, caps.notes[caps.model]].filter(Boolean).join(", ");
   $("listen").hidden = caps.receivers < 2; $("swap").textContent = caps.receivers < 2 ? "A/B" : "MAIN/SUB";
 }
 
@@ -352,6 +353,13 @@ $("clubform").onsubmit = e => {
   else club({ op: "password", old: $("cpw").value, new: $("cnew").value });
   for (const id of ["cpw", "cnew", "cagain"]) $(id).value = "";
 };
+$("on").onclick = () => { S.waking = true; send("power", 1); paint(); };
+$("off").onclick = () => {
+  const b = $("off"), say = t => b.textContent = t;
+  clearTimeout(b.t);
+  if (b.textContent.startsWith("SURE")) { send("power", 0); say("SWITCH RADIO OFF"); return; }
+  say("SURE? PRESS AGAIN"); b.t = setTimeout(() => say("SWITCH RADIO OFF"), 4000);
+};
 $("leave").onclick = () => club({ op: "disconnect" });
 $("logout").onclick = $("cout").onclick = () => club({ op: "logout" });
 const upper = t => t.charAt(0).toUpperCase() + t.slice(1);
@@ -386,7 +394,8 @@ const dataTag = m => m ? m.mode + (m.data ? "-D" + m.data : "") : "---";
 function paint() {
   const ok = live && S.online;
   $("rig").classList.toggle("off", !ok);
-  $("why").textContent = !live ? "Lost touch with the shack program. Trying again." : S.problem ? "Radio not connected: " + S.problem : "Connecting to the radio";
+  $("why").textContent = !live ? "Lost touch with the shack program. Trying again." : S.waking ? "Switching the radio on. This can take half a minute." : S.asleep ? "The radio is switched off" + (S.problem ? ", or not answering" : " (standby)") : S.problem ? "Radio not connected: " + S.problem : "Connecting to the radio";
+  $("on").hidden = !live || S.online || !S.asleep || !!S.waking; $("off").hidden = !ok || !caps.canoff; $("off").disabled = !!S.tx;
   paintClub();
   $("model").textContent = caps?.model || S.model || "\u00a0";
   $("lamp").className = !ok ? "" : S.tx ? "tx" : "on";
@@ -396,7 +405,7 @@ function paint() {
   $("modetag").textContent = dataTag(S.mode); $("filtag").textContent = "FIL" + (S.mode?.filter ?? "-");
   $("tstag").textContent = "TS " + (step < 1000 ? step + " Hz" : step / 1000 + " kHz");
   $("lock").classList.toggle("on", locked);
-  if (S.freq) { showFreq(S.freq); document.title = (S.freq / 1e6).toFixed(3) + " " + dataTag(S.mode) + " ShackPanel"; }
+  if (S.freq) { showFreq(S.freq); document.title = (S.freq / 1e6).toFixed(3) + " " + dataTag(S.mode) + " " + caps.model + " ShackPanel"; }
   $("sub").textContent = S.subfreq ? (caps?.second || "") + "  " + (S.subfreq / 1e6).toFixed(5) + "  " + dataTag(S.submode) : "";
   for (const s of SOFT) { s.el.hidden = !!s[4] && S[s[4]] == null; s.el.lastChild.textContent = S.mode ? s[1]() ?? "" : ""; s.el.classList.toggle("on", !!(s[3] && s[3]())); }
   for (const b of $("bands").children) b.hidden = !!S.limits && !S.limits.some(([lo, hi]) => lo < b.range[1] && hi > b.range[0]);

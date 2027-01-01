@@ -22,6 +22,7 @@ function show(d) {
   $("list").replaceChildren(...d.radios.map(r => {
     const row = document.createElement("div"), text = document.createElement("div"); row.className = "radio";
     text.append(line("b", r.name), line("small", r.model + ", " + (r.club ? "club, " + r.club : r.host ? "network, " + r.host : "USB lead")));
+    if (r.notes) text.firstChild.after(Object.assign(line("span", r.notes), { className: "notes" }));
     const ports = Object.entries(r.share || {}).map(([p, s]) => p + " " + s).join(", ");
     if (ports) text.append(line("small", "Other programs: " + ports));
     if (r.cable) text.append(line("small", "Sound to " + r.cable + ": " + r.cablestatus));
@@ -72,7 +73,7 @@ function edit(r) {
   $("title").textContent = r ? "Edit " + r.name : "Add a radio";
   $("model").replaceChildren(...info.models.map(m => new Option(m, m)));
   $("model").value = r ? r.model : info.models[0]; $("how").value = r?.club ? "club" : !r || r.host ? "net" : "usb"; $("club").value = r?.club || "";
-  $("host").value = r?.host || ""; $("user").value = r?.user || ""; $("password").value = ""; $("name").value = r?.name || "";
+  $("host").value = r?.host || ""; $("user").value = r?.user || ""; $("password").value = ""; $("name").value = r?.name || ""; $("notes").value = r?.notes || "";
   $("password").placeholder = r?.has_password ? "saved, leave empty to keep it" : "";
   const others = Object.fromEntries(info.radios.filter(x => x !== r).flatMap(x => Object.keys(x.share || {}).map(p => [p, x.name])));
   $("portlist").replaceChildren(...info.pairs.map(p => {
@@ -86,7 +87,7 @@ function edit(r) {
   delete $("cable").dataset.touched; listCables(r);
 }
 async function submit(op) {
-  const net = $("how").value === "net", radio = { model: $("model").value, name: $("name").value, share: [...$("portlist").querySelectorAll("input:checked")].map(c => c.value) };
+  const net = $("how").value === "net", radio = { model: $("model").value, name: $("name").value, notes: $("notes").value, share: [...$("portlist").querySelectorAll("input:checked")].map(c => c.value) };
   if (net) Object.assign(radio, { host: $("host").value, user: $("user").value, password: $("password").value, cable: $("cable").value });
   if ($("how").value === "club") Object.assign(radio, { club: $("club").value, cable: $("cable").value });
   for (const id of ["test", "save"]) $(id).disabled = true;

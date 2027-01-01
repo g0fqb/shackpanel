@@ -95,6 +95,8 @@ def checked_radio(d, kept, free=(), free_cables=()):
     if model not in MODELS:
         raise ValueError("choose which radio it is")
     new = {"name": text("name", 24) or model, "model": model}
+    if notes := text("notes", 100):
+        new["notes"] = notes
     share = [str(p) for p in d.get("share") or []]
     if share:
         if bad := [p for p in share if p not in free]:
@@ -237,7 +239,7 @@ class Hub:
         def address(c):
             return c["host"] + (f":{c['control_port']}" if "control_port" in c else "")
         return web.json_response({"local": req.remote in ("127.0.0.1", "::1"), "models": list(MODELS), "pairs": list(pairs()), "windows": sys.platform == "win32", "radios": [
-            {"name": name, "share": {s.theirs: s.status() for s in r.shares}, "cable": r.cfg.get("cable", ""), "cablestatus": r.cable.status() if r.cable else "", "model": r.model, "club": r.cfg.get("club", "").split("://")[-1], "host": address(r.cfg) if r.cfg.get("host") else "", "user": r.cfg.get("user", ""),
+            {"name": name, "notes": r.cfg.get("notes", ""), "share": {s.theirs: s.status() for s in r.shares}, "cable": r.cfg.get("cable", ""), "cablestatus": r.cable.status() if r.cable else "", "model": r.model, "club": r.cfg.get("club", "").split("://")[-1], "host": address(r.cfg) if r.cfg.get("host") else "", "user": r.cfg.get("user", ""),
              "has_password": bool(r.cfg.get("password"))} for name, r in self.rigs.items()]})
 
     async def radios_get(self, req):
@@ -458,7 +460,7 @@ class Hub:
         await ws.prepare(req)
         q = asyncio.Queue(400)
         m = MODELS[rig.model]
-        q.put_nowait(json.dumps({"t": "hello", "version": __version__, "rate": RATE, "spans": SPANS, "radios": {k: MODELS[r.model]["ranges"] for k, r in self.rigs.items()}, "model": rig.name,
+        q.put_nowait(json.dumps({"t": "hello", "version": __version__, "rate": RATE, "spans": SPANS, "radios": {k: MODELS[r.model]["ranges"] for k, r in self.rigs.items()}, "model": rig.name, "notes": {k: r.cfg.get("notes", "") for k, r in self.rigs.items()}, "kind": rig.model, "canoff": not rig.club,
                                  **{k: m[k] for k in ("bands", "modes", "att", "preamp", "receivers", "ranges", "second", "data")}}))
         q.put_nowait(self.memory_message())
         q.put_nowait(json.dumps({"t": "state", **rig.radio.state, **rig.audio_state, **(rig.club.state() if rig.club else {})}))
@@ -482,6 +484,13 @@ class Hub:
                         c["audio"] = bool(d["v"])
                     elif d["c"] == "mem":
                         self.memory_request(rig, d["v"])
+                    elif d["c"] == "power":
+                        if d["v"]:
+                            rig.radio.power_on()
+                        elif rig.club:
+                            raise ValueError("the club radio can be switched on from here, but not off")
+                        else:
+                            await asyncio.to_thread(rig.radio.power_off)
                     elif d["c"] == "club":
                         if rig.club:
                             await asyncio.to_thread(rig.club.do, d["v"])

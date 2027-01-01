@@ -21,6 +21,7 @@ class FakePort:
         if self.vhf: self.small[b"\x16\x4a"] = 0
         else: self.small[b"\x16\x4e"] = 0; self.vals[b"\x14\x13"] = 128
         self.raw = {b"\x21\x00": bytes(3), b"\x27\x19\x00": bytes(3)}
+        self.asleep, self.cold, self.boots, self.standby, self.sleep = False, False, 0, 1, b"\x1a\x05" + MODELS[model]["sleep"]
         self.span, self.scope, self.tx, self.dead, self.next = 50_000, False, 0, False, 0
 
     def write(self, data):
@@ -29,13 +30,25 @@ class FakePort:
         self.rx += data
         for to, frm, body in civ.take_frames(self.rx):
             self.sent.append(body)
+            if self.asleep:
+                if body == b"\x18\x01":
+                    self.asleep, self.cold, self.boots = False, False, time.monotonic() + 3
+                elif not self.cold:
+                    self._reply(b"\xfa")         # as a real IC-7610 and IC-9700 do in standby
+                continue
+            if time.monotonic() < self.boots:
+                continue
             self._reply(self._handle(body))
+            if body == b"\x18\x00":
+                self.asleep = True
 
     def _reply(self, body, to=0xE0):
         self.out += bytes([0xFE, 0xFE, to, self.addr]) + body + b"\xfd"
 
     def _handle(self, b):
         ok, k = b"\xfb", b[:2]
+        if b == self.sleep: return b + bytes([self.standby])
+        if b == b"\x18\x00": self.scope = False; return ok
         if b == b"\x03": return b + civ.freq_bytes(self.freq[0])
         if b[0] == 0x25:
             if len(b) == 2: return b + civ.freq_bytes(self.freq[b[1]])

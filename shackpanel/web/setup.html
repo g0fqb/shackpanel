@@ -16,6 +16,8 @@
 </main>
 <dialog id="dlg"><form id="form">
   <h2 id="title"></h2>
+  <label>Name, shown on its button<input id="name" maxlength="24" autocomplete="off"></label>
+  <label>Description, if you like<input id="notes" maxlength="100" autocomplete="off" placeholder="such as: top shelf, connected to the beam"></label>
   <label>How it is connected<select id="how"><option value="club">Club radio, through the club's website</option><option value="net">Network socket on the radio</option><option value="usb">USB lead to this computer</option></select></label>
   <label id="modelrow">Which radio<select id="model"></select></label>
   <label id="clubrow">Club website<input id="club" placeholder="radio.example.org" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
@@ -23,11 +25,10 @@
     <label>Radio's address<input id="host" placeholder="192.168.1.50" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <label>Network username<input id="user" maxlength="16" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <label>Network password<input id="password" type="password" maxlength="16" autocomplete="new-password"></label>
-    <p class="dim">These are set in the radio's own network menus, where Network Control must be on.</p>
+    <p class="dim">These are set in the radio's own network menus, where Network Control must be on. To switch the radio on and off from here, also set Power OFF Setting (for Remote Control) to Standby/Shutdown.</p>
   </div>
   <fieldset id="ports"><legend>Let other programs on this PC use it</legend><div id="portlist"></div><p class="dim" id="porthelp"></p></fieldset>
   <fieldset id="sound"><legend>Send its sound to other programs</legend><label>Virtual audio cable<select id="cable"></select></label><p class="dim" id="cablehelp"></p></fieldset>
-  <label>Name for its button<input id="name" maxlength="24" autocomplete="off"></label>
   <p id="result" role="status"></p>
   <div class="dlgkeys"><button type="button" class="key" id="test">TEST</button><span></span><button type="button" class="key" id="cancel">CANCEL</button><button class="key on" id="save">SAVE</button></div>
 </form></dialog>

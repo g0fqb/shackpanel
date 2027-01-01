@@ -10,11 +10,12 @@
 <body>
 <main id="rig" class="off">
   <section class="left">
-    <div class="brand"><b id="model">&nbsp;</b><span>ShackPanel</span></div>
+    <div class="brand"><b id="model">&nbsp;</b><small id="notes"></small><span>ShackPanel</span></div>
     <div class="grid2" id="radios"></div>
     <a class="key" id="setup" href="/setup">RADIOS...</a>
     <div id="club" hidden><b id="clubwho"></b><small id="rights"></small><button class="key wide" id="leave">DISCONNECT</button><button class="link" id="logout">Log out</button></div>
     <div class="lamp"><i id="lamp"></i><span id="status">Connecting</span></div>
+    <button id="off" class="key wide" hidden>SWITCH RADIO OFF</button>
     <button id="sound" class="key wide">SOUND OFF</button>
     <div class="grid2" id="listen"><button class="key" data-ch="0">HEAR MAIN</button><button class="key" data-ch="1">HEAR SUB</button></div>
     <div class="knobs" id="knobs"></div>
@@ -35,6 +36,7 @@
     <div class="soft" id="soft"></div>
     <div id="picker" hidden></div>
     <div id="cover"><div><p id="why">Connecting to the shack program</p>
+      <button class="key on" id="on" hidden>SWITCH RADIO ON</button>
       <form id="clubform" hidden>
         <label data-for="login">Callsign<input id="ccall" maxlength="10" autocomplete="username" autocapitalize="characters" spellcheck="false"></label>
         <label data-for="login password"><span id="cpwlabel">Password</span><input id="cpw" type="password" autocomplete="current-password"></label>

@@ -118,6 +118,51 @@ class Engine(unittest.TestCase):
         self.r.stop(); self.r.join(3); self.assertFalse(self.ports[0].scope)
 
 
+class Power(unittest.TestCase):
+    """Off only when it can be woken again; on by USB and by network."""
+    def start(self, opener, model="IC-7610"):
+        r = Radio(model, opener, lambda d: None, lambda *a: None); r.use(1); r.start(); self.addCleanup(r.join, 5); self.addCleanup(r.stop); return r
+
+    def sent(self, f): return [b for b in f.sent if b[0] == 0x18]
+
+    def test_off_and_on_again_by_usb(self):
+        for model in ("IC-7610", "IC-9700", "IC-7300MK2"):
+            f = FakePort(model); raw = []; w = f.write; f.write = lambda d: (raw.append(d), w(d))
+            r = self.start(lambda: f, model); self.assertTrue(wait(lambda: r.state["online"]))
+            self.assertRaises(ValueError, r.power_on); r.power_off(); self.assertFalse(r.state["online"]); self.assertTrue(f.asleep)
+            self.assertFalse(f.scope); self.assertTrue(wait(lambda: not f.scope and r.state["asleep"] and r.state["problem"] == "", 15)); time.sleep(9); self.assertTrue(r.state["asleep"]); self.assertFalse(r.state["online"])
+            self.assertEqual(self.sent(f), [b"\x18\x00"])              # nothing wakes it unasked
+            r.power_on(); self.assertTrue(wait(lambda: r.state["online"], 20)); self.assertEqual((r.state["asleep"], r.state["waking"]), (False, False))
+            self.assertIn(b"\xfe" * 25, [d for d in raw if d.endswith(b"\x18\x01\xfd")][0]); self.assertEqual(r.state["freq"], f.freq[0]); r.stop(); r.join(5)
+
+    def test_on_from_cold_by_usb(self):
+        f = FakePort(); f.asleep = f.cold = True; raw = []; w = f.write; f.write = lambda d: (raw.append(d), w(d)); r = self.start(lambda: f)
+        self.assertTrue(wait(lambda: r.state.get("asleep"), 10)); self.assertIn("no answer", r.state["problem"]); self.assertEqual(self.sent(f), [])
+        r.power_on(); self.assertTrue(wait(lambda: r.state["online"], 20)); self.assertIn(b"\xfe" * 150, [d for d in raw if d.endswith(b"\x18\x01\xfd")][0])
+
+    def test_by_network(self):
+        f = FakeLan(); f.start(); self.addCleanup(f.close); f.port.asleep = True
+        r = self.start(lambda: LanPort("127.0.0.1", f.base, "me", "secret", True, lambda p: None, lambda ok, why: None).open())
+        self.assertTrue(wait(lambda: r.state.get("asleep"), 15)); self.assertFalse(r.state["online"]); self.assertEqual(self.sent(f.port), [])
+        r.power_on(); self.assertTrue(wait(lambda: r.state["online"], 25)); r.power_off(); self.assertTrue(f.port.asleep)
+        self.assertTrue(wait(lambda: r.state.get("asleep"))); r.power_on(); self.assertTrue(wait(lambda: r.state["online"], 25))
+
+    def test_off_refused_when_in_doubt(self):
+        f = FakePort(); r = self.start(lambda: f); self.assertTrue(wait(lambda: r.state["online"]))
+        f.standby = 0
+        with self.assertRaisesRegex(ValueError, "Standby/Shutdown"): r.power_off()
+        f.standby, f.tx = 1, 1
+        with self.assertRaisesRegex(ValueError, "transmitting"): r.power_off()
+        f.tx, f.sleep = 0, b"none"                                  # a radio that does not know the setting
+        self.assertRaises(ValueError, r.power_off); self.assertEqual(self.sent(f), []); self.assertTrue(r.state["online"])
+
+    def test_gives_up_waking(self):
+        f = FakePort(); f.asleep = True; w = f.write; f.write = lambda d: None if b"\x18\x01" in d else w(d)
+        r = self.start(lambda: f); self.assertTrue(wait(lambda: r.state.get("asleep"), 10))
+        with unittest.mock.patch("shackpanel.radio.WAKE_FOR", 4): r.power_on()
+        self.assertTrue(r.state["waking"]); self.assertTrue(wait(lambda: not r.state["waking"], 15)); self.assertTrue(r.state["asleep"])
+
+
 class Vhf(Engine):
     model = "IC-9700"
     test_state_and_scope = test_tuning_coalesces = test_all_controls = test_real_formats = test_only_what_it_has = test_bad_values_refused = None
@@ -319,6 +364,18 @@ class Web(unittest.IsolatedAsyncioTestCase):
                 if d.get("online"):
                     await ws.send_json({"c": "freq", "v": 14_100_000}); await ws.send_json({"c": "ptt", "v": 1})
                 refused |= d["t"] == "refused"; tuned |= d.get("freq") == 14_100_000
+
+    async def test_notes_and_power(self):
+        c, o = await self.client(radios=[{"model": "IC-7610", "name": "A", "notes": "top shelf"}, {"model": "IC-7610", "name": "B"}])
+        ws = await c.ws_connect("/ws?radio=A", headers={"Origin": o}); h = json.loads((await ws.receive()).data)
+        self.assertEqual((h["notes"], h["kind"], h["canoff"]), ({"A": "top shelf", "B": ""}, "IC-7610", True))
+        d = await (await c.post("/api/radios", json={"op": "save", "old": "B", "radio": {"model": "IC-7610", "name": "B", "notes": " by  the\ndoor "}}, headers={"Origin": o})).json()
+        self.assertEqual([r["notes"] for r in d["radios"]], ["top shelf", "by the door"])
+        ws = await c.ws_connect("/ws?radio=A", headers={"Origin": o})
+        async def until(k):
+            async with asyncio.timeout(20):
+                while not (isinstance((m := await ws.receive()).data, str) and json.loads(m.data).get(k)): pass
+        await until("online"); await ws.send_json({"c": "power", "v": 0}); await until("asleep"); await ws.send_json({"c": "power", "v": 1}); await until("online")
 
     async def test_two_radios_apart(self):
         c, o = await self.client(); a, b = [await c.ws_connect("/ws?radio=" + m, headers={"Origin": o}) for m in ("IC-7610", "IC-9700")]

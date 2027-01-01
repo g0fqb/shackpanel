@@ -2,6 +2,7 @@
 
 Every command a panel can cause is built in this file, from CONTROLS or _build(). Programs on a virtual port
 (ports.py) may only pass commands on its list. The PTT command (1C 00) is only ever read.
+Power: on is 18 01; off is 18 00, and only when the radio says it will go to standby, so that it can be woken again.
 """
 import logging
 import sys
@@ -17,6 +18,8 @@ from .models import MODELS
 
 log = logging.getLogger("radio")
 BAUDS = (115200, 19200)            # the waterfall needs the first; control alone works on the second
+WAKE_FOR = 75                       # seconds to go on trying to switch a radio on
+SETTLE = 6                          # seconds a radio may still answer after being told to switch off
 LINGER = 15                         # seconds to keep the port after the last panel closes
 SPANS = [2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000]
 
@@ -63,6 +66,10 @@ class Lost(Exception):
     """The port went away or the radio stopped answering."""
 
 
+class Asleep(Lost):
+    """Connected, but the radio itself does not answer: in standby, or switched off."""
+
+
 class Refused(Lost):
     """The radio answered and said no, so trying again quickly will not help."""
 
@@ -78,6 +85,7 @@ class Radio(threading.Thread):
         self.lock = threading.Lock()
         self.wake = threading.Event()
         self.stopping = self.hold = False
+        self.waking, self.next_wake, self.off = 0, 0, None      # switching on until then; a Future when asked to switch off
         self.port = None
         self.users, self.idle_since = 0, -1e9
         self.limits, self.used = None, time.monotonic()     # club radios: [(from Hz, to Hz)] allowed, and when last worked
@@ -111,6 +119,27 @@ class Radio(threading.Thread):
         except TooSlow:
             f.cancel()
             return None
+
+    def power_on(self):
+        """Wake the radio. The radio thread keeps at it, as it may take half a minute and drop the connection on the way."""
+        if self.state["online"]:
+            raise ValueError("the radio is already on")
+        self.used = time.monotonic()
+        self.waking, self.next_wake = time.monotonic() + WAKE_FOR, 0
+        self._update(waking=True)
+        self.wake.set()
+
+    def power_off(self, timeout=6):
+        """To standby. Waits for the answer, and raises ValueError with the reason if it was not done."""
+        if not self.state["online"]:
+            raise ValueError("the radio is not connected")
+        self.off = f = Future()
+        self.wake.set()
+        try:
+            return f.result(timeout)
+        except TooSlow:
+            f.cancel()
+            raise ValueError("the radio did not answer") from None
 
     def allows(self, hz):
         """Whether the club's rules let this frequency be used. No rules: always."""
@@ -345,14 +374,16 @@ class Radio(threading.Thread):
             try:
                 self._session()
             except Exception as e:          # keep going whatever the port does
-                why = str(e) or type(e).__name__
+                why = str(e) or ("" if isinstance(e, Asleep) else type(e).__name__)
+                waking = time.monotonic() < self.waking
                 if why != last:
-                    log.warning("%s not connected: %s", self.model, why)
+                    log.warning("%s not connected: %s", self.model, why or "in standby")
                 last = why
-                pause = 20 if isinstance(e, Refused) else 2
-                self._update(online=False, problem=why)
+                pause = 20 if isinstance(e, Refused) and not waking else 2
+                self._update(online=False, asleep=isinstance(e, Asleep), waking=waking, problem=why)
             else:
                 last = None
+                self._update(asleep=False, waking=False)
             finally:
                 if self.port:
                     try:
@@ -370,13 +401,83 @@ class Radio(threading.Thread):
         self.scope, self.misses, self.absent = civ.ScopeAssembler(), 0, set()
         self.port = self.open_port()
         time.sleep(0.1)
-        for baud in BAUDS:
-            self.port.baudrate = baud
+        while baud := self._greet():
+            self._work(baud)                # returns when nobody is looking, or the radio has been switched off
+
+    def _greet(self):
+        """Wait for the radio itself to answer, waking it if asked to. Returns the speed, or None if no longer wanted."""
+        net = hasattr(self.port, "patience")
+
+        def says(tries=3):
+            """Its frequency when on. In standby a real radio says FA to everything; fully off, nothing at all."""
             self.misses = 0
-            if any(self.ask(b"\x03") for _ in range(3)):
-                break
-        else:
-            raise Lost("no answer from the radio (is it switched on?)")
+            return next((r for r in (self.ask(b"\x03") for _ in range(tries)) if r), b"")
+        while self.wanted():
+            standby = False
+            for baud in BAUDS[:1] if net else BAUDS:
+                self.port.baudrate = baud
+                r = says()
+                if r == b"\xfa":
+                    standby = True
+                    break
+                if r:
+                    if self.state.get("asleep"):
+                        self._idle(2)       # just woken: let it finish starting
+                        if baud != BAUDS[0] and not net:    # a radio on Auto may have settled on the slow speed
+                            self.port.baudrate = BAUDS[0]
+                            if says(6):
+                                baud = BAUDS[0]
+                            else:
+                                self.port.baudrate, self.misses = baud, 0
+                    self.waking = 0
+                    self._update(asleep=False, waking=False)
+                    return baud
+            now = time.monotonic()
+            waking = now < self.waking
+            self._update(asleep=True, waking=waking, problem="")
+            if waking and now >= self.next_wake:
+                self.next_wake = now + 10
+                log.info("switching the %s on", self.model)
+                for baud in [baud] if net or standby else BAUDS:
+                    self.port.baudrate = baud           # a sleeping serial port needs a run of FEs first, longer at high speed
+                    self.port.write((b"" if net else b"\xfe" * (baud // 768)) + civ.frame(self.addr, b"\x18\x01"))
+                    if not net:
+                        self._idle(0.3)
+            elif not waking and not net:
+                raise Asleep("" if standby else "no answer from the radio (is it switched on?)")
+            self.wake.wait(1)
+            self.wake.clear()
+
+    def _switch_off(self, f, scope_was):
+        """True if the radio has gone to standby. Anything in doubt leaves it on."""
+        if not f.set_running_or_notify_cancel():
+            return False
+        why = "the radio did not answer"
+        try:
+            tx, q = self.ask(b"\x1c\x00"), b"\x1a\x05" + self.m["sleep"]
+            setting = self.ask(q)
+            if tx == b"\x1c\x00\x01":
+                why = "the radio is transmitting"
+            elif setting == q + b"\x00":
+                why = "it is set to shut down completely, and could not be switched on again from here. In the radio's own Network menu, " \
+                      "change Power OFF Setting (for Remote Control) to Standby/Shutdown"
+            elif tx == b"\x1c\x00\x00" and setting == q + b"\x01":
+                if scope_was != b"\x27\x11\x01":
+                    self.ask(b"\x27\x11\x00")
+                r = self.ask(b"\x18\x00")
+                if r != b"\xfa":
+                    log.info("%s switched to standby", self.model)
+                    self._update(online=False, asleep=True, waking=False, problem="")
+                    f.set_result(True)
+                    return True
+                why = "the radio refused"
+        except BaseException:
+            f.set_exception(ValueError(why))
+            raise
+        f.set_exception(ValueError(why))
+        return False
+
+    def _work(self, baud):
         with self.lock:
             self.pending.clear()            # nothing stale gets applied after a gap
         before = self.ask(b"\x27\x11")
@@ -390,9 +491,14 @@ class Radio(threading.Thread):
             self._read(what)
         log.info("%s does not have: %s", self.model, ", ".join(sorted(self.absent)) or "(it has everything)")
         self._update(online=True, problem="", scope=scope_ok)
-        n = 0
+        n, slept = 0, False
         try:
             while self.wanted():
+                if self.off:
+                    f, self.off = self.off, None
+                    if self._switch_off(f, before):
+                        slept = True
+                        break
                 while True:
                     with self.lock:
                         if not self.pending:
@@ -413,13 +519,15 @@ class Radio(threading.Thread):
         finally:
             while self.requests:
                 self.requests.popleft()[2].cancel()
-            if scope_ok and before != b"\x27\x11\x01":
+            if scope_ok and before != b"\x27\x11\x01" and not slept:
                 try:
                     self.ask(b"\x27\x11\x00")   # leave the radio as we found it
                 except Exception:
                     pass
-            log.info("%s port released", self.model)
+            log.info("%s %s", self.model, "asleep" if slept else "port released")
             self._update(online=False, problem="")
+        if slept:
+            self._idle(SETTLE)
 
 
 def find_usb(prefix):

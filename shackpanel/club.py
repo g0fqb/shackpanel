@@ -225,7 +225,7 @@ class ClubLink:
         while self.lease == lease:
             time.sleep(0.5)
             now = time.monotonic()
-            if self.radio.state["online"]:
+            if self.radio.state["online"] or self.radio.state.get("asleep") or self.radio.state.get("waking"):
                 online = now
             if self.idle and now - self.radio.used > self.idle * 60:
                 return self.leave(f"disconnected, as nothing was touched for {self.idle} minutes", tell="idle")

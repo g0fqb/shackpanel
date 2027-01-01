@@ -68,6 +68,18 @@ use it at home or through a VPN, not directly over the internet.
 
 **To remove it,** delete the ShackPanel folder in your home folder and the icons on the Desktop.
 
+## Switch the radio on and off
+
+**SWITCH RADIO OFF** puts the radio in standby: its power light blinks orange and its network stays up. **SWITCH RADIO ON** then wakes it.
+
+1. On the radio, in its Network menu, set *Power OFF Setting (for Remote Control)* to **Standby/Shutdown**. ShackPanel
+   checks this first, and will not switch off a radio that it could not wake again.
+2. If you switch it off at the radio itself, hold POWER and choose **Standby**, not Shutdown.
+
+After a full shutdown, or a power cut, the radio's network is off as well, so nothing can wake it over the network. A USB lead
+to a computer at the radio can. This was tried on an IC-7610 and an IC-9700.
+A club radio can be switched on by the member using it, but not off.
+
 ## Using WSJT-X, JTDX or a logger at the same time (Windows)
 
 Several programs can share the radio through virtual COM ports.
