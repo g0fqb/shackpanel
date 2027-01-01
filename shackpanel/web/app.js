@@ -401,7 +401,7 @@ function paint() {
   paintClub();
   $("model").textContent = caps?.model || S.model || "\u00a0";
   $("lamp").className = !ok ? "" : S.tx ? "tx" : "on";
-  $("status").textContent = !ok ? "Not connected" : S.tx ? "Transmitting" : !S.scope ? "Receiving. For a waterfall set the radio's CI-V USB Baud Rate to Auto" : sound.on && !S.audio ? "No sound: " + S.audioproblem : "Receiving";
+  $("status").textContent = !ok ? "Not connected" : S.tx ? "Transmitting" : !S.scope ? "Receiving. For a waterfall set the radio's CI-V USB Baud Rate to Auto" : S.sweeping === false ? "Receiving, but the radio is sending no waterfall" : sound.on && !S.audio ? "No sound: " + S.audioproblem : "Receiving";
   $("sound").textContent = sound.on ? "SOUND ON" : "SOUND OFF"; $("sound").classList.toggle("on", sound.on);
   $("tx").textContent = S.tx ? "TX" : "RX"; $("tx").classList.toggle("tx", !!S.tx);
   $("modetag").textContent = dataTag(S.mode); $("filtag").textContent = "FIL" + (S.mode?.filter ?? "-");

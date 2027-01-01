@@ -259,8 +259,10 @@ class Radio(threading.Thread):
         """Scope sweeps, and changes made on the radio's own front panel."""
         try:
             if body[:2] == b"\x27\x00":
+                self.pieces, self.last_piece = self.pieces + 1, body
                 sweep = self.scope.add(body)
                 if sweep:
+                    self.swept = time.monotonic()
                     self.on_scope(*sweep)
         except (ValueError, IndexError):
             log.warning("odd frame %s", body[:20].hex(" "))
@@ -433,6 +435,7 @@ class Radio(threading.Thread):
     def _session(self):
         self.buf, self.frames = bytearray(), deque()
         self.scope, self.misses, self.absent = civ.ScopeAssembler(), 0, set()
+        self.pieces, self.last_piece, self.swept, self.scope_was_off = 0, b"", 0, False
         self.port = self.open_port()
         time.sleep(0.1)
         while baud := self._greet():
@@ -498,6 +501,8 @@ class Radio(threading.Thread):
             elif tx == b"\x1c\x00\x00" and setting == q + b"\x01":
                 if scope_was != b"\x27\x11\x01":
                     self.ask(b"\x27\x11\x00")
+                if self.scope_was_off:
+                    self.ask(b"\x27\x10\x00")
                 r = self.ask(b"\x18\x00")
                 if r != b"\xfa":
                     log.info("%s switched to standby", self.model)
@@ -512,13 +517,17 @@ class Radio(threading.Thread):
         return False
 
     def _work(self, baud):
-        self.vfos = {}
-        self._update(vfo=None)
+        self.vfos, self.swept, self.pieces = {}, 0, 0
+        self._update(vfo=None, sweeping=None)
         with self.lock:
             self.pending.clear()            # nothing stale gets applied after a gap
         before = self.ask(b"\x27\x11")
+        # Two switches: the scope itself (27 10), and sending its data to us (27 11). With the first off the second does nothing
+        self.scope_was_off = self.ask(b"\x27\x10") == b"\x27\x10\x00" and self.ask(b"\x27\x10\x01") == b"\xfb"
         scope_ok = self.ask(b"\x27\x11\x01") == b"\xfb"
-        log.info("connected to %s %s, waterfall %s", self.model, getattr(self.port, "where", f"at {baud}"), "on" if scope_ok else "not available")
+        log.info("connected to %s %s, waterfall %s", self.model, getattr(self.port, "where", f"at {baud}"), "asked for" if scope_ok else "not available")
+        if self.scope_was_off:
+            log.info("the radio's scope was off: switched on while we are connected")
         others = ["subfreq", "submode", "span", *CONTROLS]
         slow = []
         for i in range(0, len(others), 4):      # look at the mode and transmit state more often than the rest
@@ -527,7 +536,7 @@ class Radio(threading.Thread):
             self._read(what)
         log.info("%s does not have: %s", self.model, ", ".join(sorted(self.absent)) or "(it has everything)")
         self._update(online=True, problem="", scope=scope_ok)
-        n, slept = 0, False
+        n, slept, started, told = 0, False, time.monotonic(), None
         try:
             while self.wanted():
                 if self.off:
@@ -552,12 +561,29 @@ class Radio(threading.Thread):
                     continue
                 self._read(what)
                 self._idle(0.02)
+                now = time.monotonic()
+                if scope_ok and now - max(started, self.swept) > 5:
+                    flowing = False
+                else:
+                    flowing = True if self.swept else None      # None: too soon to say
+                if flowing != told and flowing is not None:
+                    told = flowing
+                    self._update(sweeping=flowing)
+                    if flowing:
+                        log.info("waterfall data arriving")
+                    else:
+                        log.warning("no waterfall data from the %s: %d pieces so far, last %s", self.model, self.pieces, self.last_piece[:20].hex(" ") or "none")
         finally:
             while self.requests:
                 self.requests.popleft()[2].cancel()
             if scope_ok and before != b"\x27\x11\x01" and not slept:
                 try:
                     self.ask(b"\x27\x11\x00")   # leave the radio as we found it
+                except Exception:
+                    pass
+            if self.scope_was_off and not slept:
+                try:
+                    self.ask(b"\x27\x10\x00")
                 except Exception:
                     pass
             log.info("%s %s", self.model, "asleep" if slept else "port released")

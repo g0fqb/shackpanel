@@ -118,6 +118,26 @@ class Engine(unittest.TestCase):
         self.r.stop(); self.r.join(3); self.assertFalse(self.ports[0].scope)
 
 
+class ScopeSwitch(unittest.TestCase):
+    """The scope itself can be off on the radio, and then it accepts the request for data but sends none."""
+    def start(self, stuck=False):
+        self.fake, self.sweeps = FakePort("IC-7300MK2"), []; self.fake.scope_on = False
+        if stuck:
+            real = self.fake._handle; self.fake._handle = lambda b: b"\xfa" if b[:2] == b"\x27\x10" else real(b)
+        self.r = Radio("IC-7300MK2", lambda: self.fake, lambda d: None, lambda *a: self.sweeps.append(a))
+        self.addCleanup(lambda: (self.r.stop(), self.r.join(3))); self.r.use(1); self.r.start(); self.assertTrue(wait(lambda: self.r.state["online"]))
+
+    def test_switched_on_then_put_back(self):
+        self.start(); self.assertTrue(wait(lambda: self.sweeps and self.r.state.get("sweeping"))); self.assertTrue(self.fake.scope_on)
+        self.r.stop(); self.r.join(3); self.assertFalse(self.fake.scope_on); self.assertFalse(self.fake.scope)
+
+    def test_says_when_no_data_comes(self):
+        self.start(stuck=True)
+        end = time.monotonic() + 9
+        while time.monotonic() < end and self.r.state.get("sweeping") is None: time.sleep(.1)
+        self.assertIs(self.r.state.get("sweeping"), False); self.assertEqual(self.sweeps, [])
+
+
 class AB(unittest.TestCase):
     def start(self, model):
         f = FakePort(model); r = Radio(model, lambda: f, lambda d: None, lambda *a: None); r.use(1); r.start(); self.addCleanup(r.join, 5); self.addCleanup(r.stop)

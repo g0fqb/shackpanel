@@ -23,6 +23,7 @@ class FakePort:
         else: self.small[b"\x16\x4e"] = 0; self.vals[b"\x14\x13"] = 128
         self.raw = {b"\x21\x00": bytes(3), b"\x27\x19\x00": bytes(3)}
         self.asleep, self.cold, self.boots, self.standby, self.sleep = False, False, 0, 1, b"\x1a\x05" + MODELS[model]["sleep"]
+        self.scope_on = True
         self.span, self.scope, self.tx, self.dead, self.next = 50_000, False, 0, False, 0
 
     def write(self, data):
@@ -70,6 +71,9 @@ class FakePort:
         if k == b"\x1a\x01" and self.vhf:
             return b + civ.freq_bytes({1: 144_195_180, 2: 432_222_000, 3: 1_296_200_000}[b[2]]) + bytes([1, 2, 0]) + bytes(6)
         if k == b"\x1a\x01": return b + civ.freq_bytes(7_133_840) + bytes([0, 2, 0]) + bytes(6)
+        if k == b"\x27\x10":
+            if len(b) == 2: return b + bytes([self.scope_on])
+            self.scope_on = bool(b[2]); return ok
         if k == b"\x27\x11":
             if len(b) == 2: return b + bytes([self.scope])
             self.scope = bool(b[2]); return ok
@@ -105,7 +109,7 @@ class FakePort:
     @property
     def in_waiting(self):
         if self.dead: raise OSError("unplugged")
-        if self.scope and time.monotonic() > self.next:
+        if self.scope and self.scope_on and time.monotonic() > self.next:
             self.next = time.monotonic() + .12
             self._sweep()
         return len(self.out)
