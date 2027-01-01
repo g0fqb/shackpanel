@@ -26,7 +26,7 @@ a.key{display:grid;place-items:center;text-decoration:none}.key:active{backgroun
 #meter{width:100%;height:112px}
 .tags{display:flex;justify-content:flex-end;gap:8px;font-weight:600}
 .tags span{padding:2px 8px;border-radius:3px;background:#1d2a36;color:var(--blue)}#tx{color:var(--green)}#tx.tx{background:var(--red);color:#fff}
-#freq{text-align:right;white-space:nowrap;font-size:clamp(34px,4.7vw,66px);line-height:1.1;font-weight:500;font-variant-numeric:tabular-nums;letter-spacing:1px}
+#freq{text-align:right;white-space:nowrap;font-size:clamp(34px,4.2vw,62px);line-height:1.1;font-weight:500;font-variant-numeric:tabular-nums;letter-spacing:1px}
 #freq span{cursor:ns-resize}#freq span:hover{color:var(--amber)}#freq .z{color:#444}
 #sub{text-align:right;color:var(--dim);font-size:17px;font-variant-numeric:tabular-nums}
 #scope,#fall{display:block;width:100%;cursor:crosshair;touch-action:none}#scope{height:170px;margin-top:8px}#fall{height:190px}
@@ -56,3 +56,5 @@ fieldset{border:1px solid #444;border-radius:6px;margin:0 0 12px;padding:8px 12p
 #club{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid #3a3d41;border-radius:8px}#club small{color:var(--dim);font-size:12px}.link{background:none;border:0;padding:0;color:var(--dim);font:inherit;font-size:12px;text-decoration:underline;cursor:pointer;text-align:left}
 #clubform{width:min(320px,80vw);margin:auto;text-align:left;font-size:15px}#clubform label{display:block;margin-bottom:12px}#clubform input{display:block;width:100%;margin-top:4px;padding:9px;font-size:16px;color:var(--ink);background:#0d0e0f;border:1px solid #444;border-radius:6px}#clubform .key{width:100%;min-height:44px;margin-bottom:12px}
 .brand small{display:block;margin:2px 0 4px;font-size:13px;color:var(--blue);overflow-wrap:anywhere}.radio .notes{display:block;color:var(--blue)}#on{min-height:48px;padding:4px 24px;font-size:15px}
+#vfotag{margin-right:auto;color:var(--amber);font-size:15px}#sub{display:flex;justify-content:space-between;align-items:baseline;font-size:22px;color:#b9bdc2}#sub b{font-size:14px;color:var(--dim)}#dial{margin:0 auto}
+.vfo{container-type:inline-size;min-width:0}@supports(width:1cqw){#freq{font-size:min(15cqw,62px)}}

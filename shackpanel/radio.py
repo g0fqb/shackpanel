@@ -85,6 +85,7 @@ class Radio(threading.Thread):
         self.lock = threading.Lock()
         self.wake = threading.Event()
         self.stopping = self.hold = False
+        self.vfos = {}                      # which of A and B is in use on each band, once known: radios cannot be asked
         self.waking, self.next_wake, self.off = 0, 0, None      # switching on until then; a Future when asked to switch off
         self.port = None
         self.users, self.idle_since = 0, -1e9
@@ -179,8 +180,7 @@ class Radio(threading.Thread):
                 f.set_result(None)
                 raise
             if change:
-                for what in ("freq", "mode", "subfreq", "submode"):
-                    self._read(what)
+                self._look({b"\x07\x00": "A", b"\x07\x01": "B"}.get(body) if f.result() == b"\xfb" else None)
 
     def use(self, n):
         """A panel opened (+1) or closed (-1). With none open the port is freed for other programs."""
@@ -214,6 +214,12 @@ class Radio(threading.Thread):
             if value not in SPANS:
                 raise ValueError("bad span")
             return b"\x27\x15\x00" + civ.freq_bytes(value)
+        if name in ("vfo", "equal"):
+            if name == "equal":
+                return bytes([0x07, self.m["equal"]])
+            if not self.m["ab"] or value not in ("A", "B"):
+                raise ValueError("this radio has no VFO A and B")
+            return bytes([0x07, value == "B"])
         if name == "swap":
             return b"\x07\xb0"             # MAIN and SUB, or VFO A and B on a one-receiver radio
         if name == "band":
@@ -291,7 +297,14 @@ class Radio(threading.Thread):
                 cmd = b"\x25" + bytes([what == "subfreq"])
                 r = self.ask(cmd)
                 if r and len(r) == 7:
-                    self._update(**{what: civ.freq_value(r[2:])})
+                    old, new = self.state.get("freq"), civ.freq_value(r[2:])
+                    self._update(**{what: new})
+                    if what == "freq" and new != old:
+                        if new == self.state.get("subfreq"):        # A/B may have been pressed on the radio itself
+                            self._read("subfreq")
+                            if self.state.get("subfreq") == old and self._band() in self.vfos:
+                                self.vfos[self._band()] = "B" if self.vfos[self._band()] == "A" else "A"
+                        self._update(vfo=self.vfos.get(self._band()))
             elif what in ("mode", "submode"):
                 cmd = b"\x26" + bytes([what == "submode"])
                 r = self.ask(cmd)
@@ -323,6 +336,20 @@ class Radio(threading.Thread):
         except (ValueError, IndexError):
             log.warning("odd reply while reading %s", what)
 
+    def _band(self):
+        hz = self.state.get("freq") or 0
+        return next((i for i, (lo, hi) in enumerate(self.m["ranges"]) if lo <= hz <= hi), None)
+
+    def _look(self, vfo=None):
+        """After a change of our own: read both VFOs. vfo = the one just chosen, if that was the change."""
+        known = dict(self.vfos)
+        for what in ("freq", "mode", "subfreq", "submode"):
+            self._read(what)
+        self.vfos = known
+        if vfo:
+            self.vfos[self._band()] = vfo
+        self._update(vfo=self.vfos.get(self._band()))
+
     def _tune(self, hz):
         if self.ask(self._build("freq", hz)) == b"\xfa" and self.m.get("exclusive"):
             self.ask(b"\x07\xb0")           # the other receiver has that band: bring it across
@@ -336,8 +363,7 @@ class Radio(threading.Thread):
         if name == "recall":
             self._tune(value["freq"])
             self.ask(self._build("mode", value["mode"]))
-            for what in ("freq", "mode", "subfreq", "submode"):
-                self._read(what)
+            self._look()
             return
         before = self.state.get("freq", 0)
         r = self.ask(self._build(name, value))
@@ -354,13 +380,21 @@ class Radio(threading.Thread):
                 self.ask(self._build("mode", {"mode": mode, "filter": r[10], "data": min(self.m["data"], r[11] >> 4 if self.m["data_high"] else r[11] & 15)}))
         elif r != b"\xfb":
             log.warning("radio refused %s=%s", name, value)
+        elif name == "vfo" and self.limits is not None:
+            self._read("freq")
+            if self.allows(before) and not self.allows(self.state.get("freq", 0)):
+                log.info("the other VFO is on a band the club does not allow: put back")
+                value = "A" if value == "B" else "B"
+                self.ask(self._build("vfo", value))
         elif name == "swap" and self.limits is not None:
             self._read("freq")
             if self.allows(before) and not self.allows(self.state.get("freq", 0)):
                 log.info("the other VFO is on a band the club does not allow: put back")
                 self.ask(self._build("swap", None))
-        for what in {"band": ("freq", "mode", "subfreq", "submode"), "swap": ("freq", "mode", "subfreq", "submode")}.get(name, (name,)):
-            self._read(what)
+        if name in ("band", "swap", "vfo", "equal"):
+            self._look(value if name == "vfo" and r == b"\xfb" else None)
+        else:
+            self._read(name)
 
     # ---- life cycle
     def run(self):
@@ -478,6 +512,8 @@ class Radio(threading.Thread):
         return False
 
     def _work(self, baud):
+        self.vfos = {}
+        self._update(vfo=None)
         with self.lock:
             self.pending.clear()            # nothing stale gets applied after a gap
         before = self.ask(b"\x27\x11")

@@ -25,9 +25,9 @@
     <div class="top">
       <canvas id="meter"></canvas>
       <div class="vfo">
-        <div class="tags"><span id="tx">RX</span><span id="modetag">---</span><span id="filtag">FIL-</span><span id="tstag"></span></div>
+        <div class="tags"><b id="vfotag"></b><span id="tx">RX</span><span id="modetag">---</span><span id="filtag">FIL-</span><span id="tstag"></span></div>
         <div id="freq" aria-label="Main frequency"></div>
-        <div id="sub"></div>
+        <div id="sub"><b></b><span></span></div>
       </div>
     </div>
     <canvas id="scope"></canvas>
@@ -49,6 +49,7 @@
 
   <section class="right">
     <div class="grid3" id="bands"></div>
+    <div class="grid3" id="vfos"><button class="key" id="vfoa">VFO A</button><button class="key" id="vfob">VFO B</button><button class="key" id="equal">A=B</button></div>
     <div id="dial" role="slider" tabindex="0" aria-label="Tuning"><i></i></div>
     <div class="grid3">
       <button class="key" id="down" aria-label="Tune down">&#9664;</button><button class="key" id="ts">TS</button><button class="key" id="up" aria-label="Tune up">&#9654;</button>

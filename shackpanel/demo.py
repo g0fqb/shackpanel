@@ -13,6 +13,7 @@ class FakePort:
         self.freq, self.mode = [14_236_000, 50_312_500], [[1, 1, 2], [1, 0, 2]]
         if self.vhf:
             self.freq, self.other = [144_174_000, 144_300_000], [432_200_000, 433_000_000]
+        self.ab, self.sel = MODELS[model]["ab"], 0
         self.baudrate = 115200
         self.vals = {b"\x14\x02": 255, b"\x14\x03": 0, b"\x14\x06": 88, **{bytes([0x14, c]): 128 for c in (1, 7, 8, 9, 0x0D, 0x12)}}
         self.small = {b"\x11": 0, b"\x16\x02": 1, b"\x16\x12": 2, b"\x16\x22": 0, b"\x16\x40": 0, b"\x16\x41": 0,
@@ -58,6 +59,10 @@ class FakePort:
         if b[0] == 0x26:
             if len(b) == 2: return b + bytes(self.mode[b[1]])
             self.mode[b[1]] = list(b[2:]); return ok
+        if b in (b"\x07\x00", b"\x07\x01") and self.ab:
+            if b[1] != self.sel: self.freq.reverse(); self.mode.reverse(); self.sel = b[1]
+            return ok
+        if b == bytes([7, 0xA0 if self.ab else 0xB1]): self.freq[1] = self.freq[0]; self.mode[1] = list(self.mode[0]); return ok
         if b == b"\x07\xb0" and self.vhf: self.freq, self.other = self.other, self.freq; return ok
         if b == b"\x07\xb0": self.freq.reverse(); self.mode.reverse(); return ok
         if b == b"\x15\x02": return b + civ.bcd(random.randint(60, 110), 2)

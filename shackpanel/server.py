@@ -461,7 +461,7 @@ class Hub:
         q = asyncio.Queue(400)
         m = MODELS[rig.model]
         q.put_nowait(json.dumps({"t": "hello", "version": __version__, "rate": RATE, "spans": SPANS, "radios": {k: MODELS[r.model]["ranges"] for k, r in self.rigs.items()}, "model": rig.name, "notes": {k: r.cfg.get("notes", "") for k, r in self.rigs.items()}, "kind": rig.model, "canoff": not rig.club,
-                                 **{k: m[k] for k in ("bands", "modes", "att", "preamp", "receivers", "ranges", "second", "data")}}))
+                                 **{k: m[k] for k in ("bands", "modes", "att", "preamp", "receivers", "ranges", "second", "data", "ab")}}))
         q.put_nowait(self.memory_message())
         q.put_nowait(json.dumps({"t": "state", **rig.radio.state, **rig.audio_state, **(rig.club.state() if rig.club else {})}))
 

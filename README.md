@@ -64,6 +64,12 @@ Keep the other window that appears open while you use it; closing that window st
 ShackPanel again. Its window shows the address to type into the other device's browser. The link is not encrypted, so
 use it at home or through a VPN, not directly over the internet.
 
+On an iPad or iPhone, press **SOUND OFF** once to turn the sound on. If you hear nothing, check the silent switch.
+The computer running ShackPanel must stay on and awake.
+
+**VFOs.** The IC-9700 and IC-7300MK2 have **VFO A**, **VFO B** and **A=B** (copies the one in use to the other). The radio cannot be
+asked which is in use, so neither button lights until you first press one. The IC-7610 has MAIN and SUB instead, with **SUB=MAIN**.
+
 **To update,** close ShackPanel and repeat the install steps. Your radios and memories are kept.
 
 **To remove it,** delete the ShackPanel folder in your home folder and the icons on the Desktop.

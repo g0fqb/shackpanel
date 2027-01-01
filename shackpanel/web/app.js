@@ -87,7 +87,8 @@ addEventListener("keydown", e => {
 $("up").onclick = () => turn(1); $("down").onclick = () => turn(-1);
 $("ts").onclick = () => { step = STEPS[(STEPS.indexOf(step) + 1) % STEPS.length]; localStorage.step = step; paint(); };
 $("lock").onclick = () => { locked = !locked; paint(); };
-$("swap").onclick = () => send("swap");
+$("swap").onclick = () => send("swap"); $("equal").onclick = () => send("equal");
+$("vfoa").onclick = () => send("vfo", "A"); $("vfob").onclick = () => send("vfo", "B");
 $("entry").onclick = () => {
   const t = prompt("Frequency in MHz, for example 14.074"), f = parseFloat((t || "").replace(",", "."));
   if (f) tuneTo(f * 1e6);
@@ -245,7 +246,8 @@ function build() {
     b.range = [lo * 1e6, hi * 1e6]; return b;
   }));
   $("notes").textContent = [caps.model.includes(caps.kind) ? "" : caps.kind, caps.notes[caps.model]].filter(Boolean).join(", ");
-  $("listen").hidden = caps.receivers < 2; $("swap").textContent = caps.receivers < 2 ? "A/B" : "MAIN/SUB";
+  $("listen").hidden = caps.receivers < 2; $("swap").textContent = caps.receivers < 2 ? "SWAP A/B" : "MAIN/SUB";
+  $("vfoa").hidden = $("vfob").hidden = !caps.ab; $("equal").textContent = caps.ab ? "A=B" : "SUB=MAIN";
 }
 
 // ---------- sound: a small elastic buffer, nudged so it never drifts dry or late
@@ -406,7 +408,9 @@ function paint() {
   $("tstag").textContent = "TS " + (step < 1000 ? step + " Hz" : step / 1000 + " kHz");
   $("lock").classList.toggle("on", locked);
   if (S.freq) { showFreq(S.freq); document.title = (S.freq / 1e6).toFixed(3) + " " + dataTag(S.mode) + " " + caps.model + " ShackPanel"; }
-  $("sub").textContent = S.subfreq ? (caps?.second || "") + "  " + (S.subfreq / 1e6).toFixed(5) + "  " + dataTag(S.submode) : "";
+  const v = S.vfo, [first, other] = !caps?.ab ? ["MAIN", "SUB"] : v ? ["VFO " + v, "VFO " + (v === "A" ? "B" : "A")] : ["VFO IN USE", "OTHER VFO"];
+  $("vfotag").textContent = S.freq ? first : ""; $("vfoa").classList.toggle("on", v === "A"); $("vfob").classList.toggle("on", v === "B");
+  $("sub").firstChild.textContent = S.subfreq ? other : ""; $("sub").lastChild.textContent = S.subfreq ? (S.subfreq / 1e6).toFixed(5) + "  " + dataTag(S.submode) : "";
   for (const s of SOFT) { s.el.hidden = !!s[4] && S[s[4]] == null; s.el.lastChild.textContent = S.mode ? s[1]() ?? "" : ""; s.el.classList.toggle("on", !!(s[3] && s[3]())); }
   for (const b of $("bands").children) b.hidden = !!S.limits && !S.limits.some(([lo, hi]) => lo < b.range[1] && hi > b.range[0]);
   for (const b of $("bands").children) b.classList.toggle("on", S.freq >= b.range[0] && S.freq < b.range[1]);

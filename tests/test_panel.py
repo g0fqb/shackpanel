@@ -118,6 +118,31 @@ class Engine(unittest.TestCase):
         self.r.stop(); self.r.join(3); self.assertFalse(self.ports[0].scope)
 
 
+class AB(unittest.TestCase):
+    def start(self, model):
+        f = FakePort(model); r = Radio(model, lambda: f, lambda d: None, lambda *a: None); r.use(1); r.start(); self.addCleanup(r.join, 5); self.addCleanup(r.stop)
+        self.assertTrue(wait(lambda: r.state["online"])); return f, r
+
+    def test_a_and_b(self):
+        for model in ("IC-9700", "IC-7300MK2"):
+            f, r = self.start(model); a, b = f.freq; s = lambda *w: wait(lambda: (r.state.get("vfo"), r.state["freq"], r.state["subfreq"]) == w)
+            self.assertTrue(s(None, a, b)); r.command("vfo", "A"); self.assertTrue(s("A", a, b)); r.command("vfo", "B"); self.assertTrue(s("B", b, a)); r.command("vfo", "B"); time.sleep(.3); self.assertTrue(s("B", b, a))
+            f.freq.reverse(); f.sel = 0; self.assertTrue(s("A", a, b))                  # A/B pressed on the radio
+            self.assertEqual(r.request(b"\x07\x01", True), b"\xfb"); self.assertTrue(s("B", b, a)); r.request(b"\x07\x00", True)     # or by another program
+            r.command("freq", b); self.assertTrue(s("A", b, b)); r.command("freq", a); self.assertTrue(s("A", a, b))     # only tuning
+            if model == "IC-9700": r.command("swap", None); self.assertTrue(s(None, 432_200_000, 433_000_000)); r.command("swap", None); self.assertTrue(s("A", a, b))
+            else: r.command("swap", None); self.assertTrue(s("A", b, a)); r.command("swap", None); self.assertTrue(s("A", a, b))
+            r.command("equal", None); self.assertTrue(s("A", a, a))
+
+    def test_7610_has_main_and_sub(self):
+        f, r = self.start("IC-7610"); self.assertRaises(ValueError, r.command, "vfo", "A"); self.assertRaises(ValueError, r.command, "vfo", None)
+        r.command("equal", None); self.assertTrue(wait(lambda: r.state["subfreq"] == r.state["freq"])); self.assertIn(b"\x07\xb1", f.sent)
+
+    def test_club_bands(self):
+        f, r = self.start("IC-7300MK2"); r.limits = [(14_000_000, 14_350_000)]; r.command("vfo", "B"); time.sleep(.6)
+        self.assertEqual((f.freq[0], f.sel, r.state.get("vfo")), (14_236_000, 0, "A"))
+
+
 class Power(unittest.TestCase):
     """Off only when it can be woken again; on by USB and by network."""
     def start(self, opener, model="IC-7610"):
