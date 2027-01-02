@@ -96,7 +96,7 @@ class Site:
         tx, why = rights({**user, "bands": bands}, self.members.rule)
         b = self.calendar.next_other(user["call"])
         # in seconds from now, as the member's clock may be wrong
-        return {"ranges": tuning(self.radio["bands"]), "tx": tx, "txwhy": why, "idle": self.radio["idle"], "every": BEAT,
+        return {"ranges": MODELS[self.radio["model"]]["ranges"] if self.radio.get("anywhere") else tuning(self.radio["bands"]), "tx": tx, "txwhy": why, "idle": self.radio["idle"], "every": BEAT,
                 "next": b and {"call": b["call"], "in": round(b["start"] - time.time())}}
 
     async def start(self, req):
@@ -362,7 +362,7 @@ class Site:
                 new = checked_radio(d["radio"], self.radio or {})
                 was, self.radio = self.radio, new
                 self.save()
-                m.note(me, f"saved the radio settings: {new['model']}, bands {' '.join(new['bands'])}")
+                m.note(me, f"saved the radio settings: {new['model']}, bands {' '.join(new['bands'])}{', listening anywhere' if new['anywhere'] else ''}")
                 if self.lent and was and any(was[k] != new[k] for k in ("host", "port", "user", "password", "model")):
                     self.end("the radio settings were changed")
             else:
@@ -435,7 +435,7 @@ def checked_radio(d, kept):
     if not bands:
         raise ValueError("tick at least one band")
     return {"name": text("name", 24) or "Club radio", "model": d["model"], "host": host, "port": port, "user": user, "password": password,
-            "bands": bands, "idle": idle}
+            "bands": bands, "idle": idle, "anywhere": bool(d.get("anywhere"))}
 
 
 def main():

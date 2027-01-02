@@ -151,6 +151,11 @@ class Website(unittest.IsolatedAsyncioTestCase):
         r = await asyncio.gather(*(self.app("login", call="G4AAA", password=f"guess {i}") for i in range(12))); self.assertEqual(sum("too many" in t for _, t in r), 6); self.assertEqual((await self.app("login", call="G4AAA", password=PW))[0], 403)
         self.site.wrong = {k: (9, v[1] - 301) for k, v in self.site.wrong.items()}; self.assertEqual((await self.app("login", call="G4AAA", password=PW))[0], 200)
 
+    async def test_listen_anywhere(self):
+        a = await self.member("M7AAA", "Foundation"); await self.do(op="rule", rule="own"); x = (await self.app("start", a))[1]; self.assertEqual(len(x["ranges"]), 3); tx = x["tx"]
+        d = await self.do(op="radio", radio={**RADIO, "anywhere": True}); self.assertTrue(d["radio"]["anywhere"]); y = (await self.app("beat", a, lease=x["lease"]))[1]      # at once, without ending the turn
+        self.assertEqual((y["ranges"], y["tx"]), ([[30_000, 60_000_000]], tx)); del self.site.radio["anywhere"]; self.assertEqual(len((await self.app("beat", a, lease=x["lease"]))[1]["ranges"]), 3)
+
     async def test_radio_settings(self):
         for bad in ({"host": ""}, {"host": "a b"}, {"bands": []}, {"model": "X"}, {"user": ""}, {"port": "x"}, {"idle": 9999}): self.assertIn("error", await self.do(op="radio", radio={**RADIO, **bad}), bad)
         await self.do(op="radio", radio={**RADIO, "password": "", "bands": ["14"]}); self.assertEqual((self.site.radio["password"], self.site.radio["bands"]), ("secret", ["14"]))

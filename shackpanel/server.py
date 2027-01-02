@@ -29,6 +29,7 @@ from .models import MODELS
 from .passwords import hash_password, password_ok
 from .ports import Share, pairs
 from .radio import SPANS, Radio, find_usb, usb_port
+from .stations import Stations
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = Path(__file__).resolve().parent / "web"
@@ -224,6 +225,7 @@ class Hub:
         self.setup_lock = asyncio.Lock()
         self.sessions = Sessions(path.with_name("club.json") if path else None)
         self.memories = Memories(memories)
+        self.stations = Stations(path.with_name("stations.json") if path else None)
         self.rigs = {r.get("name") or r["model"]: self.new_rig(r) for r in cfg["radios"]}
         self.login_lock = asyncio.Lock()
         self.stop_key = secrets.token_urlsafe(24)
@@ -390,12 +392,16 @@ class Hub:
         app.router.add_get("/api/radios", self.radios_get)
         app.router.add_post("/api/radios", self.radios_post)
         app.router.add_get("/api/cables", self.cables_get)
+        app.router.add_get("/api/stations", self.stations_get)
         app.router.add_get("/ws", self.ws)
         app.router.add_post("/stop", self.stop_request)
         app.router.add_static("/", WEB)
         app.on_startup.append(self.start)
         app.on_shutdown.append(self.stop)
         return app
+
+    async def stations_get(self, _):
+        return web.json_response(await asyncio.to_thread(self.stations.now), headers={"Cache-Control": "no-store"})
 
     async def index(self, _):
         if not self.rigs:

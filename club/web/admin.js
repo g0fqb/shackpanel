@@ -33,7 +33,7 @@ function show(d) {
   $("note").textContent = d.members.length ? "" : "No members yet.";
   const text = make("div", "");
   text.append(make("b", !r ? "The radio is not set up yet" : d.lent ? "In use by " + d.lent.call + " since " + when(d.lent.since) : "The radio is free"),
-    make("small", r ? r.name + ", " + r.model + ", bands " + r.bands.join(", ") + " MHz" : "Press Radio settings to begin."));
+    make("small", r ? r.name + ", " + r.model + ", bands " + r.bands.join(", ") + " MHz" + (r.anywhere ? ", listening anywhere" : "") : "Press Radio settings to begin."));
   $("now").replaceChildren(text, ...(d.lent ? [sure("END THEIR TURN", { op: "end" })] : []), button("RADIO SETTINGS", radio));
   $("rule").value = d.rule;
   if (d.password) {
@@ -67,6 +67,7 @@ function radio() {
   $("rmodel").replaceChildren(...info.models.map(m => new Option(m, m)));
   $("rname").value = r?.name || "Club radio"; $("rmodel").value = r?.model || "IC-7300MK2"; $("rhost").value = r?.host || ""; $("rport").value = r?.port || 50001;
   $("ruser").value = r?.user || ""; $("rpass").value = ""; $("rpass").placeholder = r?.has_password ? "saved, leave empty to keep it" : ""; $("ridle").value = r?.idle ?? 60;
+  $("ranywhere").checked = !!r?.anywhere; $("ranywhere").onchange = () => $("rbandslabel").textContent = $("ranywhere").checked ? "Bands members may transmit on (MHz)" : "Bands it may be tuned to (MHz)"; $("ranywhere").onchange();
   ticks("rbands", r?.bands || ["14", "21", "28"]); $("rresult").textContent = ""; $("rdlg").showModal();
 }
 async function send(e, body, dialog, key, result) {
@@ -82,6 +83,6 @@ $("rule").onchange = async () => { try { show(await call({ op: "rule", rule: $("
 $("form").onsubmit = e => send(e, { op: "save", old, member: { call: $("call").value, name: $("name").value, licence: $("licence").value, role: $("role").value, active: $("active").checked, under18: $("under18").checked,
   bands: $("all").checked ? null : ticked("bandlist") } }, "dlg", "save", "result");
 $("rform").onsubmit = e => send(e, { op: "radio", radio: { name: $("rname").value, model: $("rmodel").value, host: $("rhost").value, port: $("rport").value, user: $("ruser").value,
-  password: $("rpass").value, bands: ticked("rbands"), idle: $("ridle").value } }, "rdlg", "rsave", "rresult");
+  password: $("rpass").value, bands: ticked("rbands"), anywhere: $("ranywhere").checked, idle: $("ridle").value } }, "rdlg", "rsave", "rresult");
 setInterval(async () => { if (info && !document.querySelector("dialog[open]") && ![...document.querySelectorAll("button")].some(b => b.textContent === "SURE?")) try { show(await call()); } catch {} }, 10000);
 call().then(show).catch(e => $("note").textContent = e.message);

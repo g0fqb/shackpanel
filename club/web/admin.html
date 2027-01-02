@@ -31,7 +31,8 @@
   <label>Control port<input id="rport" inputmode="numeric" autocomplete="off"></label>
   <label>Radio's network username<input id="ruser" maxlength="16" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
   <label>Radio's network password<input id="rpass" type="password" maxlength="16" autocomplete="new-password"></label>
-  <fieldset><legend>Bands it may be tuned to (MHz)</legend><div id="rbands" class="ticks"></div></fieldset>
+  <fieldset><legend id="rbandslabel">Bands it may be tuned to (MHz)</legend><div id="rbands" class="ticks"></div></fieldset>
+  <label class="tick"><input type="checkbox" id="ranywhere"> Listen anywhere the radio can tune, such as broadcast stations. Transmitting still keeps to the bands ticked above.</label><br>
   <label>Disconnect after this many minutes untouched (0 for never)<input id="ridle" inputmode="numeric" autocomplete="off"></label>
   <p id="rresult" class="result" role="status"></p>
   <div class="dlgkeys"><span></span><button type="button" id="rcancel">CANCEL</button><button class="on" id="rsave">SAVE</button></div>

@@ -63,6 +63,18 @@
       <button class="key" id="editmem">EDIT</button><button class="key" id="store">STORE</button></div>
     <div id="mems"></div>
   </section>
+
+  <section class="memory" id="stations">
+    <div class="membar"><b>BROADCASTS</b><button class="key" id="stshow" aria-expanded="false">SHOW WHAT IS ON NOW</button><span id="sthere"></span></div>
+    <div id="stbox" hidden>
+      <div class="stfind"><input id="stfind" type="search" maxlength="40" placeholder="Station, language, country or kHz" aria-label="Find a station" autocomplete="off">
+        <select id="stregion" aria-label="Aimed at"><option value="">Aimed anywhere</option></select>
+        <label><input type="checkbox" id="stenglish"> In English</label></div>
+      <p id="stnote" class="dim" role="status"></p>
+      <div id="stlist"></div>
+      <p class="dim">Scheduled now, so you may not hear them all: it depends on conditions. Times are UTC. From the <a href="http://www.eibispace.de/" target="_blank" rel="noopener">EiBi schedules</a> by Eike Bierwirth.</p>
+    </div>
+  </section>
 </main>
 <dialog id="dlg"><form method="dialog">
   <h2 id="dlgtitle"></h2>

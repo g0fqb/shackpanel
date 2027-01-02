@@ -76,6 +76,13 @@ asked which is in use, so neither button lights until you first press one. The I
 
 **To remove it,** delete the ShackPanel folder in your home folder and the icons on the Desktop.
 
+## Broadcast stations
+
+Press **SHOW WHAT IS ON NOW**, under the memories, for the broadcast stations scheduled at this moment. Search by name, language or country, and press one to tune to it.
+While the list is open, the panel also names the stations listed on the frequency you are tuned to. They are only scheduled: whether you hear one depends on conditions.
+The list is the [EiBi schedule](http://www.eibispace.de/) by Eike Bierwirth, fetched from his website at most once a day. ShackPanel shows its broadcasters and time signals only.
+A club radio can only tune to them if the club allows *Listen anywhere*, in its website's radio settings.
+
 ## Switch the radio on and off
 
 **SWITCH RADIO OFF** puts the radio in standby: its power light blinks orange and its network stays up. **SWITCH RADIO ON** then wakes it.

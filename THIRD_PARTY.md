@@ -1,5 +1,8 @@
 # Third-party notice
 
+The broadcast station list is the EiBi schedule by Eike Bierwirth, http://www.eibispace.de, which he lets anyone use, copy and
+distribute free of cost, also within other software. `shackpanel/eibi_codes.py` was made from its README.TXT.
+
 `shackpanel/lan.py` was written using the packet layouts documented by
 [icom-lan](https://github.com/morozsm/icom-lan), which in turn credits
 [wfview](https://wfview.org). icom-lan's licence:

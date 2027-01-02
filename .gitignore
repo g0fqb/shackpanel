@@ -6,6 +6,7 @@ logs/
 /tools/
 *.png
 !docs/*.png
+/stations.*
 /club.json*
 /club-data/
 /club/brand/
