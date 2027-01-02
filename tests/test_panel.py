@@ -11,7 +11,7 @@ from shackpanel.lan import LanPort
 from shackpanel.ports import Share, allowed
 from shackpanel.radio import Refused
 from tests.fake_lan import FakeLan
-from shackpanel.server import DEFAULTS, Hub, hash_password
+from shackpanel.server import ROOT, DEFAULTS, Hub, hash_password
 
 
 def wait(fn, t=4):
@@ -475,6 +475,7 @@ class Web(unittest.IsolatedAsyncioTestCase):
         await c.post("/login", data={"password": "correct horse"}); z = zipfile.ZipFile(io.BytesIO(await (await c.get("/mac")).read()))
         n = z.namelist(); self.assertIn("ShackPanel-Mac/install.sh", n); self.assertIn("ShackPanel-Mac/shackpanel/web/app.js", n)
         self.assertNotIn(b"password_hash", z.read("ShackPanel-Mac/config.json")); self.assertFalse(b"\r" in z.read("ShackPanel-Mac/install.sh"))
+        for i in ("icon.icns", "icon.ico"): self.assertEqual(z.read("ShackPanel-Mac/shackpanel/web/" + i), (ROOT / "shackpanel/web" / i).read_bytes())
 
     async def test_stop_needs_key(self):
         c, _ = await self.client(); self.assertEqual((await c.post("/stop")).status, 403)

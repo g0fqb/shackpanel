@@ -22,7 +22,8 @@ You need nothing beforehand, and there is nothing to download from this page.
 
        curl -L https://github.com/g0fqb/shackpanel/archive/refs/heads/main.tar.gz | tar xz -C /tmp && bash /tmp/shackpanel-main/mac/install.sh
 
-3. Wait for **Done**. It takes a minute or two the first time. New **ShackPanel** icons appear on the Desktop.
+3. Wait for **Done**. It takes a minute or two the first time. New **ShackPanel** icons appear on the Desktop. If the Mac asks whether Terminal may use your Desktop folder, choose **Allow**.
+   If you cannot see them, press Cmd and Space together, type `ShackPanel` and press Return.
 
 ## Install on Windows
 
@@ -62,7 +63,8 @@ For a waterfall, set the radio's *CI-V USB Baud Rate* to Auto.
 Double-click **ShackPanel** on the Desktop. The panel opens in your browser.
 Keep the other window that appears open while you use it; closing that window stops ShackPanel.
 
-**From your phone, tablet or another computer:** double-click **ShackPanel password** and choose a password, then start
+**From your phone, tablet or another computer:** open the ShackPanel folder in your home folder, double-click
+**SetPassword** (Windows) or **ShackPanel password** (Mac) and choose a password, then start
 ShackPanel again. Its window shows the address to type into the other device's browser. The link is not encrypted, so
 use it at home or through a VPN, not directly over the internet.
 
@@ -74,7 +76,7 @@ asked which is in use, so neither button lights until you first press one. The I
 
 **To update,** close ShackPanel and repeat the install steps. Your radios and memories are kept.
 
-**To remove it,** delete the ShackPanel folder in your home folder and the icons on the Desktop.
+**To remove it,** delete the ShackPanel folder in your home folder and the icons on the Desktop, and in the Start menu (Windows) or your own Applications folder (Mac).
 
 ## Broadcast stations
 

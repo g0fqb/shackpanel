@@ -422,7 +422,8 @@ class Hub:
                 name = f.name if f.parent == ROOT / "mac" else f.relative_to(ROOT).as_posix()
                 info = zipfile.ZipInfo("ShackPanel-Mac/" + name)
                 info.external_attr = (0o755 if f.suffix == ".sh" else 0o644) << 16
-                z.writestr(info, f.read_bytes().replace(b"\r\n", b"\n"), zipfile.ZIP_DEFLATED)
+                raw = f.read_bytes()
+                z.writestr(info, raw if f.suffix in (".ico", ".icns") else raw.replace(b"\r\n", b"\n"), zipfile.ZIP_DEFLATED)
             z.writestr("ShackPanel-Mac/memories.json", json.dumps({"banks": self.memories.banks}, ensure_ascii=False))
         return web.Response(body=out.getvalue(), content_type="application/zip",
                             headers={"Content-Disposition": 'attachment; filename="ShackPanel-Mac.zip"'})

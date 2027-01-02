@@ -48,15 +48,14 @@
             try {
                 if (-not $place[1]) { throw 'Windows did not say where it is' }
                 New-Item -ItemType Directory -Force $place[1] | Out-Null
-                foreach ($i in @(@('ShackPanel', 'ShackPanel.cmd'), @('ShackPanel password', 'SetPassword.cmd'))) {
-                    $link = Join-Path $place[1] "$($i[0]).lnk"
-                    $l = $shell.CreateShortcut($link)
-                    $l.TargetPath = "$to\$($i[1])"
-                    $l.WorkingDirectory = $to
-                    if ($l.IconLocation -match '^\s*,') { $l.IconLocation = "$to\shackpanel\web\icon.ico,0" }     # keeps one you chose yourself
-                    $l.Save()
-                    if (-not (Test-Path -LiteralPath $link)) { throw 'the icon was not saved' }
-                }
+                $link = Join-Path $place[1] 'ShackPanel.lnk'
+                $l = $shell.CreateShortcut($link)
+                $l.TargetPath = "$to\ShackPanel.cmd"
+                $l.WorkingDirectory = $to
+                if ($l.IconLocation -match '^\s*,') { $l.IconLocation = "$to\shackpanel\web\icon.ico,0" }     # keeps one you chose yourself
+                $l.Save()
+                if (-not (Test-Path -LiteralPath $link)) { throw 'the icon was not saved' }
+                Remove-Item -LiteralPath (Join-Path $place[1] 'ShackPanel password.lnk') -ErrorAction SilentlyContinue     # from earlier versions
                 $made[$place[0]] = $place[1]
             } catch { Write-Host "No icon could be put on $($place[0]): $_" -ForegroundColor Yellow }
         }
