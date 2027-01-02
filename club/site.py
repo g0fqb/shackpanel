@@ -22,6 +22,7 @@ from shackpanel import __version__
 from shackpanel.models import MODELS
 from shackpanel.passwords import hash_password, password_ok
 
+from .calendar import Calendar
 from .members import BANDS, LICENCES, LISTEN, OWNER, Members, rights, tuning
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -33,6 +34,7 @@ log = logging.getLogger("club")
 HEAD = """<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>%(name)s</title>
 <link rel=icon href="%(icon)s"><link rel=stylesheet href="site.css"></head><body><header class=top>%(logo)s<div>%(name)s<small>Shack radio</small></div>%(extra)s</header>"""
 OUT = "<form method=post action=/logout><button>LOG OUT</button></form>"
+PLACES = {"/": "Calendar", "/password": "Password", "/manage": "Manage"}
 LOGIN = """<h2>Log in</h2>%s<label>Callsign or username<input name=call autocomplete=username autocapitalize=characters spellcheck=false autofocus></label>
 <label>Password<input type=password name=password autocomplete=current-password></label><button class=on>LOG IN</button>"""
 CHANGE = """<h2>%s</h2>%s<label>Present password<input type=password name=old autocomplete=current-password autofocus></label>
@@ -56,6 +58,7 @@ class Site:
         # changing the admin password ends every session that used the old one
         self.admin_token = "admin." + hmac.new(self.members.key.encode(), admin_password.encode(), "sha256").hexdigest()
         self.radio, self.lent = None, None
+        self.calendar = Calendar(data / "bookings.json" if data else None, self.members.note)
         saved = json.loads((data / "radio.json").read_text(encoding="utf-8")) if data and (data / "radio.json").exists() else {}
         self.radio, self.lent = saved.get("radio"), saved.get("lent")
         if self.lent:                       # we were restarted: give whoever had it time to say so
@@ -71,9 +74,15 @@ class Site:
 
     # ---- lending the radio
     def current(self):
-        """Who has the radio now, after clearing away anyone whose app has gone quiet."""
+        """Who has the radio now, after clearing away anyone whose app has gone quiet or whose time is up."""
+        if self.lent:
+            self.calendar.tidy(self.lent["call"], self.lent["seen"])
         if self.lent and time.time() - self.lent["seen"] > EXPIRE:
             self.end("lost touch", at=self.lent["seen"])
+        self.calendar.tidy()
+        booked = self.calendar.active()
+        if self.lent and booked and booked["call"] != self.lent["call"]:
+            self.end(f"time for {booked['call']}'s booking")
         return self.lent
 
     def end(self, why="", at=None):
@@ -85,13 +94,20 @@ class Site:
     def terms(self, user):
         bands = [b for b in self.radio["bands"] if user["bands"] is None or b in user["bands"]]
         tx, why = rights({**user, "bands": bands}, self.members.rule)
-        return {"ranges": tuning(self.radio["bands"]), "tx": tx, "txwhy": why, "idle": self.radio["idle"], "every": BEAT}
+        b = self.calendar.next_other(user["call"])
+        # in seconds from now, as the member's clock may be wrong
+        return {"ranges": tuning(self.radio["bands"]), "tx": tx, "txwhy": why, "idle": self.radio["idle"], "every": BEAT,
+                "next": b and {"call": b["call"], "in": round(b["start"] - time.time())}}
 
     async def start(self, req):
         user, d = self.bearer(req), await req.json()
         if not self.radio:
             raise web.HTTPConflict(text="the club radio has not been set up on the website yet")
         now, lent = self.current(), None
+        booked = self.calendar.active()
+        if booked and booked["call"] != user["call"]:
+            self.members.note(user["call"], f"was refused: booked by {booked['call']}")
+            return web.json_response({"error": f"booked by {booked['call']}", "left": round(booked["end"] - time.time())}, status=409)
         if now and now["call"] != user["call"]:
             self.members.note(user["call"], f"was refused: in use by {now['call']}")
             return web.json_response({"error": f"in use by {now['call']}", "since": now["since"]}, status=409)
@@ -112,7 +128,9 @@ class Site:
         user, d = self.bearer(req), await req.json()
         now = self.current()
         if not now or now["call"] != user["call"] or not hmac.compare_digest(str(d.get("lease", "")).encode(), now["lease"].encode()):
-            raise web.HTTPGone(text="your turn on the radio has ended")
+            booked = self.calendar.active()
+            raise web.HTTPGone(text=f"your turn has ended, as {booked['call']} has booked the radio now" if booked and booked["call"] != user["call"]
+                               else "your turn on the radio has ended")
         if d.get("done"):
             self.end(" ".join(str(d.get("why") or "").split())[:80])
             return web.json_response({})
@@ -204,17 +222,35 @@ class Site:
         logo = (BRAND / "logo.png").exists()
         return HEAD % {"name": name, "logo": f'<img src="logo.png" alt="">' if logo else "", "icon": "logo.png" if logo else "data:,", "extra": extra}
 
-    def page(self, form, *parts, action="/login"):
-        return web.Response(text=self.head(OUT if action == "/password" else "") + f"<form class=enter method=post action={action}>" + form % parts + "</form></body></html>",
+    def menu(self, user, here):
+        places = [p for p in PLACES if (user["role"] == "admin" or p != "/manage") and (user["call"] or p == "/manage")]
+        return "<nav>" + "".join(f'<a href="{p}"{" class=here" if p == here else ""}>{PLACES[p]}</a>' for p in places if not user.get("must_change")) + OUT + "</nav>"
+
+    def page(self, form, *parts, action="/login", user=None):
+        return web.Response(text=self.head(self.menu(user, action) if user else "") + f"<form class=enter method=post action={action}>" + form % parts + "</form></body></html>",
                             content_type="text/html")
 
     async def index(self, req):
         user = req["user"]
         if not user:
             return self.page(LOGIN, "")
-        if user.get("must_change") or user["role"] != "admin":
-            return self.page(CHANGE, user["call"], "", action="/password")
-        return web.Response(text=self.head(OUT) + (WEB / "admin.html").read_text(encoding="utf-8"), content_type="text/html")
+        if user.get("must_change"):
+            return self.page(CHANGE, user["call"], "", action="/password", user=user)
+        if not user["call"]:
+            raise web.HTTPFound("/manage")      # the site password is nobody in particular, so it has no bookings
+        return web.Response(text=self.head(self.menu(user, "/")) + (WEB / "calendar.html").read_text(encoding="utf-8"), content_type="text/html")
+
+    async def manage(self, req):
+        user = req["user"]
+        if not user or user.get("must_change") or user["role"] != "admin":
+            raise web.HTTPFound("/")
+        return web.Response(text=self.head(self.menu(user, "/manage")) + (WEB / "admin.html").read_text(encoding="utf-8"), content_type="text/html")
+
+    async def password_page(self, req):
+        user = req["user"]
+        if not user or not user["call"]:
+            raise web.HTTPFound("/")
+        return self.page(CHANGE, user["call"], "", action="/password", user=user)
 
     async def login(self, req):
         d = await req.post()
@@ -233,17 +269,45 @@ class Site:
                 raise ValueError("the two new passwords did not match")
             session = await self.change(user["call"], d.get("old"), d.get("new"), "web")
         except ValueError as e:
-            return self.page(CHANGE, user["call"], f"<p class=bad>{str(e).capitalize()}.</p>", action="/password")
-        if user["role"] == "admin":
-            raise self.cookie(session)
-        r = self.page("<h2>Saved</h2><p>Open ShackPanel on your computer and log in with the same callsign or username and your new password.</p>")
-        r.set_cookie("club", session, httponly=True, samesite="Strict", max_age=7 * 86400, secure=self.proxy)
-        return r
+            return self.page(CHANGE, user["call"], f"<p class=bad>{str(e).capitalize()}.</p>", action="/password", user=user)
+        raise self.cookie(session)
 
     async def logout(self, _):
         r = web.HTTPFound("/")
         r.del_cookie("club")
         raise r
+
+    # ---- the calendar
+    def diary(self, user):
+        now = self.current()
+        return web.json_response({"me": user["call"], "admin": user["role"] == "admin", "now": time.time(), "lent": now and now["call"],
+                                  "bookings": [{k: b[k] for k in ("id", "call", "start", "end")} for b in self.calendar.all]}, headers={"Cache-Control": "no-store"})
+
+    async def calendar_get(self, req):
+        return self.diary(self.member(req))
+
+    async def calendar_post(self, req):
+        user = self.member(req)
+        if req.content_type != "application/json":
+            raise web.HTTPForbidden()
+        d = await req.json()
+        try:
+            now = self.current()
+            if d["op"] == "book" and user["call"]:
+                self.calendar.book(user["call"], d["start"], d["length"], now["call"] if now else "")
+            elif d["op"] == "cancel":
+                self.calendar.cancel(user["call"], d["id"], user["role"] == "admin")
+            else:
+                raise ValueError("unknown request")
+        except (ValueError, KeyError, TypeError) as e:
+            return web.json_response({"error": str(e) if type(e) is ValueError else "that was not understood"})
+        return self.diary(user)
+
+    def member(self, req):
+        user = req["user"]
+        if not user or user.get("must_change"):
+            raise web.HTTPUnauthorized()
+        return user
 
     # ---- the admin page
     def everything(self, **more):
@@ -271,6 +335,8 @@ class Site:
                 raise ValueError("you cannot take away your own access. Ask another administrator")
             if op == "save":
                 new, password = await asyncio.to_thread(m.save, call, d["member"])
+                if call:
+                    self.calendar.rename(call, new if m.people[new]["active"] else None)
                 more, p = {"password": password, "for": new}, m.people[new]
                 m.note(me, f"{'changed' if call else 'added'} {new}: {p['licence']}, {p['role']}, "
                            f"{'all bands' if p['bands'] is None else ' '.join(p['bands']) or 'no bands'}{'' if p['active'] else ', switched off'}")
@@ -283,6 +349,7 @@ class Site:
                 if self.lent and self.lent["call"] == call:
                     self.end("by an administrator")
                 m.remove(call)
+                self.calendar.rename(call)
                 m.note(me, f"removed {call}")
             elif op == "rule":
                 m.set_rule(d["rule"])
@@ -324,6 +391,11 @@ class Site:
         app = web.Application(middlewares=[guard], client_max_size=65536)
         get, post = app.router.add_get, app.router.add_post
         get("/", self.index)
+        get("/manage", self.manage)
+        get("/password", self.password_page)
+        get("/calendar.js", lambda _: file(WEB / "calendar.js"))
+        get("/api/calendar", self.calendar_get)
+        post("/api/calendar", self.calendar_post)
         post("/login", self.login)
         post("/password", self.password)
         post("/logout", self.logout)

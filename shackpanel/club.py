@@ -99,6 +99,8 @@ class ClubLink:
         self.on_audio, self.on_audio_status, self.on_change = on_audio, on_audio_status, on_change
         self.radio = self.port = None       # radio is set by Rig
         self.lease, self.tx, self.txwhy, self.note, self.since = "", [], "", "", 0
+        self.due = None                     # the same booking, by the steady clock
+        self.until, self.next = 0, None     # when a booking that kept us out ends; the next booking by somebody else
         self.wants, self.lock = False, threading.RLock()
 
     # ---- for the panel
@@ -106,10 +108,10 @@ class ClubLink:
         me = self.sessions.all.get(self.site) or {}
         stage = "login" if not me else "password" if me.get("must_change") else "on" if self.wants else "ready"
         return {"club": {"stage": stage, "call": me.get("call", ""), "licence": me.get("licence", ""), "site": self.site.split("://")[1],
-                         "note": self.note, "since": self.since, "tx": self.tx, "txwhy": self.txwhy}}
+                         "note": self.note, "since": self.since, "until": self.until, "next": self.next, "url": self.site, "tx": self.tx, "txwhy": self.txwhy}}
 
-    def say(self, note="", since=0):
-        self.note, self.since = note, since
+    def say(self, note="", since=0, until=0):
+        self.note, self.since, self.until = note, since, until
         self.on_change(self.state())
 
     def _ask(self, path, body, **k):
@@ -177,7 +179,7 @@ class ClubLink:
             d = self._ask("/api/start", {"lease": self.lease})
         except Problem as e:
             if e.status:
-                self._stop_trying(str(e), e.data.get("since", 0))
+                self._stop_trying(str(e), e.data.get("since", 0), e.data.get("left") and time.time() + e.data["left"])
             elif not self.lease:
                 self._stop_trying(str(e))
             raise Refused(str(e)) from None
@@ -208,16 +210,19 @@ class ClubLink:
         if self.lease and not self.radio.wanted():      # the panel was closed
             threading.Thread(target=self.leave, daemon=True).start()
 
-    def _stop_trying(self, note, since=0):
+    def _stop_trying(self, note, since=0, until=0):
         with self.lock:
             self.lease, self.wants, self.radio.hold = "", False, True
-        self.say(note, since)
+        self.say(note, since, until or 0)
 
     def _terms(self, d):
         self.radio.limits, self.idle, self.every = [tuple(r) for r in d["ranges"]], d["idle"], d["every"]
         self.radio._update(limits=self.radio.limits)
-        if (d["tx"], d["txwhy"]) != (self.tx, self.txwhy):
-            self.tx, self.txwhy = d["tx"], d["txwhy"]
+        b = d.get("next")                   # older websites have no calendar
+        self.due = b and time.monotonic() + b["in"]
+        b = b and {"call": str(b["call"])[:16], "at": round((time.time() + b["in"]) / 60) * 60}
+        if (d["tx"], d["txwhy"], b) != (self.tx, self.txwhy, self.next):
+            self.tx, self.txwhy, self.next = d["tx"], d["txwhy"], b
             self.say(self.note, self.since)
 
     def _keep(self, lease):
@@ -230,6 +235,8 @@ class ClubLink:
                 online = now
             if self.idle and now - self.radio.used > self.idle * 60:
                 return self.leave(f"disconnected, as nothing was touched for {self.idle} minutes", tell="idle")
+            if self.due and now >= self.due:    # at once, so the radio is free when they press CONNECT
+                return self.leave(f"your turn has ended, as {self.next['call']} has booked the radio now", tell=f"time for {self.next['call']}'s booking")
             if now - online > HOPELESS:
                 return self.leave("the club radio could not be reached. Is it switched on?", tell="could not reach the radio")
             if now - heard > SILENT:

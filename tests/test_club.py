@@ -1,6 +1,7 @@
 """The club website and the app's side of it, with a pretend radio. Nothing leaves this computer."""
 import asyncio, json, pathlib, tempfile, threading, time, unittest, unittest.mock
 from aiohttp.test_utils import TestClient, TestServer
+from club.calendar import Calendar
 from club.members import Members, rights, tuning
 from club.site import Site
 from shackpanel import civ, club
@@ -37,6 +38,30 @@ class Rules(unittest.TestCase):
             r.command("swap", None); time.sleep(.6); self.assertEqual(fake.freq[0], 21_074_000)                    # the other VFO is on 6 m
             r.command("band", 5); self.assertTrue(wait(lambda: fake.freq[0] == 14_000_000))                         # the pretend band memory says 7 MHz
         finally: s.stop(); s.join(3); r.stop(); r.join(3)
+
+
+class Diary(unittest.TestCase):
+    """The booking rules, on a pretend clock."""
+    def setUp(self):
+        self.now = 1_800_000_000 // 3600 * 3600 + 600; p = unittest.mock.patch("club.calendar.time.time", lambda: self.now); p.start(); self.addCleanup(p.stop)
+        self.h, self.log = self.now - 600, []; self.path = pathlib.Path(tempfile.mkdtemp()) / "bookings.json"; self.c = Calendar(self.path, lambda *a: self.log.append(a))
+
+    def test_booking(self):
+        c, h = self.c, self.h; c.book("A", h + 7200, 3600); self.assertEqual(Calendar(self.path, None).all, c.all)
+        for who, at, n, why in (("A", h + 7200, 1800, "already booked that"), ("B", h + 7200, 1800, "A has just"), ("B", h + 9000, 1800, "A has just"), ("B", h + 5400, 3600, "part of that hour"), ("B", h - 1800, 1800, "has gone"), ("B", h + 100, 1800, "half hour"),
+                                ("B", h + 3600, 5400, "half hour"), ("B", h + 3600, 0, "half hour"), ("B", float(h + 3600), 1800, "half hour"), ("B", True, 1800, "half hour"), ("B", h + 400 * 86400, 1800, "year")):
+            with self.assertRaisesRegex(ValueError, why): c.book(who, at, n)
+        c.book("B", h + 5400, 1800); c.book("B", h + 10800, 1800); self.assertEqual([b["call"] for b in c.all], ["B", "A", "B"])            # end to end is fine
+        with self.assertRaisesRegex(ValueError, "two bookings"): c.book("B", h + 90000, 1800)
+        with self.assertRaisesRegex(ValueError, "C is on the radio"): c.book("A", h, 1800, "C")
+        c.book("A", h, 1800, "A"); self.assertEqual(c.active()["call"], "A")                                                                 # part way through a half hour
+        with self.assertRaisesRegex(ValueError, "only the person"): c.cancel("B", c.all[0]["id"])
+        c.cancel("X", c.all[0]["id"], admin=True); self.assertRaises(ValueError, c.cancel, "B", "nothing"); c.rename("B", "Z"); c.rename("A"); self.assertEqual([b["call"] for b in c.all], ["Z", "Z"]); self.assertEqual(Calendar(self.path, None).all, c.all)
+
+    def test_no_show(self):
+        c, h = self.c, self.h; c.book("A", h + 3600, 3600); self.now = h + 3600 + 600; c.tidy(); self.assertTrue(c.all); self.now += 1; c.tidy(); self.assertFalse(c.all); self.assertIn("released", self.log[-1][1])
+        h += 7200; c.book("A", h, 3600); self.now = h + 500; c.tidy("A", self.now); self.now = h + 1090; c.tidy(); self.assertTrue(c.all); c.tidy("B", self.now); self.now += 20; c.tidy(); self.assertFalse(c.all)     # left after 500 s
+        self.now = h + 3600 + 1500; c.book("A", h + 3600, 3600); self.now += 590; c.tidy(); self.assertTrue(c.all); self.now = h + 7200 + 1; c.tidy("A", self.now); self.assertFalse(c.all)                   # booked late: ten minutes from then
 
 
 class Website(unittest.IsolatedAsyncioTestCase):
@@ -83,6 +108,26 @@ class Website(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.app("start", s))[0], 401); st, me = await self.app("login", call="M7SAM", password=PW); self.assertEqual((st, me["must_change"]), (200, False)); st, x = await self.app("start", me["session"]); self.assertEqual(x["tx"][0][2], 25)
         self.assertEqual((await add(old="M7SAM", call="M7SAM", under18=False))["members"][1]["under18"], False); self.assertEqual((await self.app("beat", me["session"], lease=x["lease"]))[1]["tx"], [])    # back to listening, at once
         del self.site.members.people["G4BBB"]["under18"]; self.assertEqual((await self.do(op="save", old="G4BBB", member=dict(call="G4BBB", licence="Full", role="member", bands=None)))["members"][0]["under18"], False)    # saved by an older version
+
+    async def test_calendar(self):
+        a, b = await self.member("G4AAA"), await self.member("SAM", "Listen only"); cal = self.site.calendar; web = {}; t = time.time; off = [0]
+        for p in ("club.site.time.time", "club.calendar.time.time"): q = unittest.mock.patch(p, lambda: t() + off[0]); q.start(); self.addCleanup(q.stop)
+        for who in ("G4AAA", "SAM"): web[who] = self.new(); self.addAsyncCleanup(web[who].session.close); await web[who].post("/login", data={"call": who, "password": PW})
+        async def do(who, **d): r = await (web.get(who) or who).post("/api/calendar", json=d); return await r.json() if r.status == 200 else r.status
+        h = (int(t()) // 1800 + 2) * 1800; self.assertEqual(await do(self.c, op="book", start=h, length=1800), 401); self.assertEqual((await self.c.get("/api/calendar")).status, 401)
+        d = await do("G4AAA", op="book", start=h, length=1800); self.assertEqual([x["call"] for x in d["bookings"]], ["G4AAA"]); self.assertIn("just booked", (await do("SAM", op="book", start=h, length=3600))["error"]); ident = d["bookings"][0]["id"]
+        self.assertIn("only the person", (await do("SAM", op="cancel", id=ident))["error"]); self.assertEqual((await web["SAM"].post("/api/calendar", json=dict(op="cancel", id=ident), headers={"Origin": "http://evil.example"})).status, 403)
+        for bad in ({}, {"op": "x"}, {"op": "book"}, {"op": "book", "start": "1", "length": 1800}): self.assertIn("error", await do("SAM", **bad))
+        self.assertIn("error", await do(self.boss, op="book", start=h + 7200, length=1800))                         # the site password is nobody
+        for who, there, gone in (("SAM", "calendar.js", "/manage"), ("G4AAA", "calendar.js", "admin.js")): x = await (await web[who].get("/")).text(); self.assertIn(there, x); self.assertNotIn(gone, x); self.assertNotIn("admin.js", await (await web[who].get("/manage")).text())
+        self.assertIn("admin.js", await (await self.boss.get("/")).text()); self.assertIn("New password", await (await web["SAM"].get("/password")).text())
+        st, x = await self.app("start", b); self.assertEqual((st, x["next"]["call"]), (200, "G4AAA")); self.assertAlmostEqual(x["next"]["in"], h - t(), delta=3); off[0] = h - t() - 20; self.site.lent["seen"] = t() + off[0]; self.assertEqual((await self.app("beat", b, lease=x["lease"]))[0], 200)
+        off[0] += 21; st, y = await self.app("beat", b, lease=x["lease"]); self.assertEqual(st, 410); self.assertIn("G4AAA has booked", y); st, y = await self.app("start", b); self.assertEqual((st, y["error"]), (409, "booked by G4AAA")); self.assertAlmostEqual(y["left"], 1800, delta=5); self.assertNotIn("secret", json.dumps(y))
+        st, x = await self.app("start", a); self.assertEqual((st, x["next"]), (200, None)); off[0] += 1000
+        self.assertEqual(Site(BOSS, self.dir).calendar.active()["call"], "G4AAA"); self.site.lent["seen"] = t() + off[0]; self.assertEqual((await self.app("beat", a, lease=x["lease"]))[0], 200); await self.app("beat", a, lease=x["lease"], done=True)
+        self.assertEqual((await self.app("start", b))[0], 409); off[0] += 601; self.assertEqual((await self.app("start", b))[0], 200)                # released ten minutes after they left
+        d = await do("SAM", op="book", start=h + 86400, length=1800); await self.do(op="save", old="SAM", member=dict(call="M7SAM", licence="Foundation", role="member", bands=None)); self.assertEqual([x["call"] for x in cal.all], ["M7SAM"])
+        await self.do(op="remove", old="M7SAM"); self.assertEqual(cal.all, [])
 
     async def test_shut_out(self):
         a = await self.member("G4AAA"); x = (await self.app("start", a))[1]; await self.do(op="save", old="G4AAA", member=dict(call="G4AAA", licence="Full", role="member", bands=None, active=False)); self.assertIsNone(self.site.lent)
@@ -146,6 +191,13 @@ class App(unittest.IsolatedAsyncioTestCase):
         await self.connect(b); await self.until(b, online); await b.send_json({"c": "club", "v": {"op": "disconnect"}}); await self.until(b, lambda d: d.get("club", {}).get("stage") == "ready"); self.assertIsNone(self.site.lent)
         with unittest.mock.patch("shackpanel.radio.LINGER", .3):                    # closing the panel gives the radio back
             await self.connect(a); await self.until(a, online); self.assertTrue(self.site.lent); await a.close(); self.assertTrue(await asyncio.to_thread(wait, lambda: self.site.lent is None, 8))
+
+    async def test_booked(self):
+        a = await self.panel("a"); await self.login(a, "G4AAA"); link = next(iter(a.hub.rigs.values())).club; cal = self.site.calendar; now = int(time.time())
+        def put(start): cal.all = [dict(id="x", call="G4BBB", start=start, end=start + 1800, made=now)]
+        put(now - 5); await self.connect(a); c = (await self.until(a, lambda d: "booked by G4BBB" in d.get("club", {}).get("note", "")))["club"]; self.assertEqual(c["stage"], "ready"); self.assertAlmostEqual(c["until"], now + 1795, delta=5)
+        put(int(time.time()) + 6); await self.connect(a); c = (await self.until(a, lambda d: (d.get("club") or {}).get("next")))["club"]; self.assertEqual((c["next"]["call"], c["until"]), ("G4BBB", 0))
+        c = (await self.until(a, lambda d: "G4BBB has booked" in d.get("club", {}).get("note", "")))["club"]; self.assertTrue(await asyncio.to_thread(wait, lambda: link.port is None and self.site.lent is None))
 
     async def test_website_goes_away_and_idle(self):
         a = await self.panel("a"); await self.login(a, "G4AAA"); link = next(iter(a.hub.rigs.values())).club; note = lambda t: lambda d: t in d.get("club", {}).get("note", "")

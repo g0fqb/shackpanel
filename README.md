@@ -119,6 +119,9 @@ If your club runs a ShackPanel website for its radio, you need only its address 
 Without a licence you can still join in: the club can give you a listen only account, with a username in place of a callsign.
 You can only tune to the bands the club allows. Closing the panel also gives the radio back.
 
+The club website has a **calendar**: log in there to book the radio for half an hour or an hour. When nothing is booked, anyone can use it without booking.
+A booking is released if its owner is not on the radio for 10 minutes. ShackPanel tells you when somebody else's booking is coming up.
+
 **For the club:** the website is in the `club` folder. It keeps the members, the radio's own login, the bands and the log,
 and lends the radio to one member at a time. ShackPanel then connects straight from the member's computer to the radio, so the
 radio's address must be reachable from members' homes. Members are never shown the radio's login, but the app has to

@@ -365,6 +365,9 @@ $("off").onclick = () => {
 $("leave").onclick = () => club({ op: "disconnect" });
 $("logout").onclick = $("cout").onclick = () => club({ op: "logout" });
 const upper = t => t.charAt(0).toUpperCase() + t.slice(1);
+const hm = s => new Date(s * 1000).toLocaleTimeString([], { timeStyle: "short" });
+let warned = 0;
+setInterval(() => { if (S.club) paintClub(); }, 10000);          // the minutes left
 function paintClub() {
   const c = S.club, ask = !!c && live && !S.online && c.stage !== "on";
   $("club").hidden = !c || !S.online; $("clubform").hidden = !ask;
@@ -372,12 +375,17 @@ function paintClub() {
   const hz = S.freq || 0, seg = c.tx.find(([a, b]) => hz >= a && hz <= b);
   $("clubwho").textContent = c.call + (c.licence ? ", " + c.licence : "") + ": the radio is yours";
   $("rights").textContent = c.txwhy ? "Transmit: " + c.txwhy : seg ? "Transmit: your limit here is " + seg[2] + " W" : "Transmit: not allowed on this frequency";
+  const n = c.next, left = n ? Math.max(0, Math.ceil((n.at - Date.now() / 1000) / 60)) : 999;
+  $("nextup").hidden = left > 720; $("nextup").className = left <= 10 ? "soon" : "";
+  if (n) $("nextup").textContent = "Booked by " + n.call + " from " + hm(n.at) + (left <= 10 ? ": " + left + " min left" : "");
+  if (n && S.online && left <= 5 && warned !== n.at) { warned = n.at; toast(n.call + " has booked the radio from " + hm(n.at) + ". Your turn ends then"); }
+  $("book").href = c.url; $("book").hidden = c.stage === "password";
   if (!ask) return;
   for (const l of $("clubform").querySelectorAll("label")) l.hidden = !l.dataset.for.split(" ").includes(c.stage);
   $("cpwlabel").textContent = c.stage === "password" ? "Present password" : "Password";
   $("cgo").textContent = busy ? "WAIT..." : { login: "LOG IN", password: "SAVE", ready: "CONNECT" }[c.stage]; $("cgo").disabled = busy;
   $("cout").hidden = c.stage === "login";
-  $("why").textContent = c.note ? upper(c.note) + (c.since ? " since " + new Date(c.since * 1000).toLocaleTimeString([], { timeStyle: "short" }) : "")
+  $("why").textContent = c.note ? upper(c.note) + (c.since ? " since " + hm(c.since) : "") + (c.until ? " until " + hm(c.until) : "")
     : { login: "Log in to " + c.site, password: "Choose your own password", ready: c.call + ": ready to connect" }[c.stage];
 }
 

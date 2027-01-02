@@ -1,0 +1,19 @@
+<main>
+  <div id="now" class="radio"></div>
+  <p id="note" class="bad" role="status"></p>
+  <div id="minebox" hidden><h2>Your bookings</h2><div id="mine"></div></div>
+  <h2>Book the radio</h2>
+  <div class="days"><button id="prev" aria-label="Previous day">&#9664;</button><h3 id="day"></h3><button id="next" aria-label="Next day">&#9654;</button><button id="today">TODAY</button><input type="date" id="date" aria-label="Go to a date"></div>
+  <div id="grid" class="grid"></div>
+  <p class="dim">Press a free time to book it, for half an hour or an hour. You can have two bookings at a time. Nothing booked? Then anyone can use the radio without booking: just open ShackPanel and connect.</p>
+  <p class="dim">If you are not on the radio for 10 minutes of your booking, it is released for others. Times are your own computer's.</p>
+</main>
+<dialog id="dlg"><form id="form">
+  <h2 id="title"></h2><p id="text"></p>
+  <label id="lenbox">For how long<select id="length"><option value="1800">Half an hour</option><option value="3600">An hour</option></select></label>
+  <p id="result" class="result" role="status"></p>
+  <div class="dlgkeys"><span></span><button type="button" id="back">BACK</button><button class="on" id="go"></button></div>
+</form></dialog>
+<script src="calendar.js"></script>
+</body>
+</html>
