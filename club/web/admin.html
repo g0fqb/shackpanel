@@ -12,11 +12,13 @@
 </main>
 <dialog id="dlg"><form id="form">
   <h2 id="title"></h2>
-  <label>Callsign<input id="call" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+  <label><span id="calllabel">Callsign</span><input id="call" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
   <label>Name<input id="name" maxlength="40" autocomplete="off"></label>
   <label>Licence class<select id="licence"></select></label>
+  <p class="dim" id="listennote">They can tune and listen, but never transmit. Other members see the username while they have the radio, so it need not be their real name. When they pass Foundation, change this to their licence and callsign: their password stays the same.</p>
   <label>May<select id="role"><option value="member">Use the radio</option><option value="admin">Use the radio, and manage this website</option></select></label>
-  <fieldset><legend>Bands they may transmit on (MHz)</legend><label class="tick"><input type="checkbox" id="all"> All that their licence and the radio allow</label><div id="bandlist" class="ticks"></div></fieldset>
+  <fieldset id="txbands"><legend>Bands they may transmit on (MHz)</legend><label class="tick"><input type="checkbox" id="all"> All that their licence and the radio allow</label><div id="bandlist" class="ticks"></div></fieldset>
+  <label class="tick"><input type="checkbox" id="under18"> Under 18 (only administrators see this)</label><br>
   <label class="tick"><input type="checkbox" id="active"> Login switched on</label>
   <p id="result" class="result" role="status"></p>
   <div class="dlgkeys"><span></span><button type="button" id="cancel">CANCEL</button><button class="on" id="save">SAVE</button></div>

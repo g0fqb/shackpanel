@@ -16,6 +16,7 @@ import time
 from shackpanel.passwords import hash_password, password_ok
 
 log = logging.getLogger("members")
+LISTEN = "Listen only"                                  # no licence needed: may tune and listen, and never transmit
 LICENCES, ROLES, RULES = ("Foundation", "Intermediate", "Full"), ("member", "admin"), ("club", "own")
 SESSION = {"web": 7 * 86400, "app": 90 * 86400}        # how long a login lasts in a browser, and in a member's ShackPanel
 TEMPORARY = 7 * 86400                                   # a temporary password not used by then stops working
@@ -52,11 +53,21 @@ def callsign(v):
     return v
 
 
+def username(v):
+    """What a listen only member logs in with, as they may have no callsign. Others can see it while they have the radio."""
+    v = str(v or "").strip().upper()
+    if not re.fullmatch(r"(?=.*[A-Z])[A-Z0-9][A-Z0-9-]{1,14}[A-Z0-9]", v):
+        raise ValueError("a username is 3 to 16 letters and numbers, with no spaces")
+    return v
+
+
 NOBODY = hash_password(secrets.token_hex(16))       # so an unknown callsign takes as long to refuse as a known one
 
 
 def rights(user, rule):
     """([(from Hz, to Hz, watts)], why): where this person may transmit, and the reason if it is nowhere."""
+    if user["licence"] == LISTEN:
+        return [], "this is a listen only account"
     if user["licence"] not in LICENCES:
         return [], "log in with your callsign to transmit"
     if rule == "club" and user["licence"] != "Full":
@@ -123,7 +134,7 @@ class Members:
 
     def check(self, call, password):
         try:
-            call = callsign(call)
+            call = username(call)           # every callsign is a good username too
         except ValueError:
             call = ""
         p = self.people.get(call)
@@ -152,13 +163,13 @@ class Members:
     def save(self, old, d):
         """Adds or changes a member. A new one also gets a temporary password, which is returned and not kept."""
         with self.lock:
-            call = callsign(d.get("call"))
+            call = (username if d.get("licence") == LISTEN else callsign)(d.get("call"))
             if old is not None and old not in self.people:
                 raise ValueError("that member is no longer in the list. Reload this page")
             if call != old and call in self.people:
                 raise ValueError(f"{call} is already in the list")
             licence, role, bands = d.get("licence"), d.get("role"), d.get("bands")
-            if licence not in LICENCES:
+            if licence not in (*LICENCES, LISTEN):
                 raise ValueError("choose the licence class")
             if role not in ROLES:
                 raise ValueError("choose what they may do")
@@ -166,6 +177,7 @@ class Members:
                 bands = [b for b in BANDS if b in bands]
             was = self.people.get(old, {})
             new = {"name": " ".join(str(d.get("name") or "").split())[:40], "licence": licence, "role": role, "bands": bands,
+                   "under18": bool(d.get("under18", was.get("under18", False))),
                    "active": bool(d.get("active", True)), "hash": was.get("hash"), "must_change": was.get("must_change", True),
                    "expires": was.get("expires", int(time.time()) + TEMPORARY)}
             password = None

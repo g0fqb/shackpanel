@@ -22,7 +22,7 @@ from shackpanel import __version__
 from shackpanel.models import MODELS
 from shackpanel.passwords import hash_password, password_ok
 
-from .members import BANDS, LICENCES, OWNER, Members, rights, tuning
+from .members import BANDS, LICENCES, LISTEN, OWNER, Members, rights, tuning
 
 WEB = Path(__file__).resolve().parent / "web"
 BRAND = Path(__file__).resolve().parent / "brand"        # name.txt and logo.png: each club's own, not in the public code
@@ -33,7 +33,7 @@ log = logging.getLogger("club")
 HEAD = """<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>%(name)s</title>
 <link rel=icon href="%(icon)s"><link rel=stylesheet href="site.css"></head><body><header class=top>%(logo)s<div>%(name)s<small>Shack radio</small></div>%(extra)s</header>"""
 OUT = "<form method=post action=/logout><button>LOG OUT</button></form>"
-LOGIN = """<h2>Log in</h2>%s<label>Callsign<input name=call autocomplete=username autocapitalize=characters spellcheck=false autofocus></label>
+LOGIN = """<h2>Log in</h2>%s<label>Callsign or username<input name=call autocomplete=username autocapitalize=characters spellcheck=false autofocus></label>
 <label>Password<input type=password name=password autocomplete=current-password></label><button class=on>LOG IN</button>"""
 CHANGE = """<h2>%s</h2>%s<label>Present password<input type=password name=old autocomplete=current-password autofocus></label>
 <label>New password, 10 or more characters<input type=password name=new autocomplete=new-password></label>
@@ -146,9 +146,9 @@ class Site:
                 good = ""
                 session = await asyncio.to_thread(password_ok, password, self.admin_hash) and self.admin_token
         if not session:
-            self.members.note(re.sub(r"[^A-Za-z0-9]", "", call)[:10].upper() or "someone", f"failed to log in from {who}")
+            self.members.note(re.sub(r"[^A-Za-z0-9-]", "", call)[:16].upper() or "someone", f"failed to log in from {who}")
             await asyncio.sleep(1)
-            raise ValueError("the callsign or password was not right")
+            raise ValueError("the callsign, username or password was not right")
         self.wrong.pop(who, None)
         self.members.note(good, "logged in")
         return session
@@ -170,7 +170,7 @@ class Site:
     async def app_login(self, req):
         d = await req.json()
         if not str(d.get("call") or "").strip():
-            raise web.HTTPForbidden(text="your callsign is needed")
+            raise web.HTTPForbidden(text="your callsign or username is needed")
         try:
             session = await self.check(req, d["call"], d.get("password"), "app")
         except ValueError as e:
@@ -236,7 +236,7 @@ class Site:
             return self.page(CHANGE, user["call"], f"<p class=bad>{str(e).capitalize()}.</p>", action="/password")
         if user["role"] == "admin":
             raise self.cookie(session)
-        r = self.page("<h2>Saved</h2><p>Open ShackPanel on your computer and log in with your callsign and new password.</p>")
+        r = self.page("<h2>Saved</h2><p>Open ShackPanel on your computer and log in with the same callsign or username and your new password.</p>")
         r.set_cookie("club", session, httponly=True, samesite="Strict", max_age=7 * 86400, secure=self.proxy)
         return r
 
@@ -249,7 +249,7 @@ class Site:
     def everything(self, **more):
         m, r, now = self.members, self.radio, self.current()
         return web.json_response({
-            "rule": m.rule, "bands": list(BANDS), "licences": LICENCES, "models": list(MODELS),
+            "rule": m.rule, "bands": list(BANDS), "licences": [*LICENCES, LISTEN], "listen": LISTEN, "models": list(MODELS),
             "radio": r and {**{k: v for k, v in r.items() if k != "password"}, "has_password": bool(r["password"])},
             "lent": now and {"call": now["call"], "since": now["since"]},
             "members": [{"call": c, **{k: v for k, v in p.items() if k != "hash"}} for c, p in sorted(m.people.items())],

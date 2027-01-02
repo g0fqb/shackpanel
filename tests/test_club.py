@@ -69,6 +69,21 @@ class Website(unittest.IsolatedAsyncioTestCase):
         await self.do(op="rule", rule="own"); self.assertEqual((await self.app("beat", b, lease=y["lease"]))[1]["tx"][0][2], 25); await self.do(op="end"); self.assertEqual((await self.app("beat", b, lease=y["lease"]))[0], 410)
         w = [e["what"] for e in self.site.members.log]; [self.assertTrue(any(t in x for x in w), t) for t in ("connected", "in use by G4AAA", "lost touch", "ended M7BBB")]
 
+    async def test_listen_only(self):
+        add = lambda old=None, **m: self.do(op="save", old=old, member={**dict(licence="Listen only", role="member", bands=None), **m})
+        for bad in ("", "AB", "SAM SMITH", "12345", "SAM.S", "-SAM", "A" * 17, "SAM<B>"): self.assertIn("username is", (await add(call=bad)).get("error", ""), bad)
+        self.assertIn("callsign", (await add(call="SAM-S", licence="Foundation"))["error"])
+        d = await add(call="Sam-S", under18=True); self.assertEqual([(m["call"], m["under18"]) for m in d["members"]], [("SAM-S", True)])
+        st, me = await self.app("login", call="sam-s", password=d["password"]); self.assertEqual((st, me["call"], me["licence"]), (200, "SAM-S", "Listen only")); self.assertNotIn("under18", me)
+        s = (await self.app("password", me["session"], old=d["password"], new=PW))[1]["session"]
+        for rule in ("club", "own"):
+            await self.do(op="rule", rule=rule); st, x = await self.app("start", s); self.assertEqual((st, x["tx"], x["txwhy"]), (200, [], "this is a listen only account")); self.assertTrue(x["ranges"])
+        b = await self.member("G4BBB"); st, y = await self.app("start", b); self.assertEqual((st, y["error"]), (409, "in use by SAM-S")); self.assertNotIn("18", json.dumps(self.site.members.log[-3:][0]["what"]))
+        d = await add(old="SAM-S", call="M7SAM", licence="Foundation"); m = next(m for m in d["members"] if m["call"] == "M7SAM"); self.assertTrue(m["under18"]); self.assertIsNone(d["password"] if "password" in d else None); self.assertIsNone(self.site.lent)
+        self.assertEqual((await self.app("start", s))[0], 401); st, me = await self.app("login", call="M7SAM", password=PW); self.assertEqual((st, me["must_change"]), (200, False)); st, x = await self.app("start", me["session"]); self.assertEqual(x["tx"][0][2], 25)
+        self.assertEqual((await add(old="M7SAM", call="M7SAM", under18=False))["members"][1]["under18"], False); self.assertEqual((await self.app("beat", me["session"], lease=x["lease"]))[1]["tx"], [])    # back to listening, at once
+        del self.site.members.people["G4BBB"]["under18"]; self.assertEqual((await self.do(op="save", old="G4BBB", member=dict(call="G4BBB", licence="Full", role="member", bands=None)))["members"][0]["under18"], False)    # saved by an older version
+
     async def test_shut_out(self):
         a = await self.member("G4AAA"); x = (await self.app("start", a))[1]; await self.do(op="save", old="G4AAA", member=dict(call="G4AAA", licence="Full", role="member", bands=None, active=False)); self.assertIsNone(self.site.lent)
         self.assertEqual([(await self.app(p, a, lease=x["lease"]))[0] for p in ("start", "beat")], [401, 401]); self.assertEqual((await self.app("login", call="G4AAA", password=PW))[0], 403)

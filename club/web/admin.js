@@ -42,19 +42,23 @@ function show(d) {
   }
   $("list").replaceChildren(...d.members.map(m => {
     const row = make("div", "", "radio" + (m.active ? "" : " gone")), text = make("div", "");
-    text.append(make("b", m.call + (m.name ? "  " + m.name : "")), make("small", [m.licence, ...(m.role === "admin" ? ["administrator"] : []), ...(m.bands ? ["transmit on " + (m.bands.join(", ") || "no") + " MHz only"] : []),
+    text.append(make("b", m.call + (m.name ? "  " + m.name : "")), make("small", [m.licence, ...(m.under18 ? ["under 18"] : []), ...(m.role === "admin" ? ["administrator"] : []), ...(m.bands && m.licence !== d.listen ? ["transmit on " + (m.bands.join(", ") || "no") + " MHz only"] : []),
       ...(m.active ? [] : ["switched off"]), ...(m.must_change ? [m.expires * 1000 < Date.now() ? "temporary password has expired" : "temporary password until " + when(m.expires)] : [])].join(", ")));
     row.append(text, button("EDIT", () => edit(m)), sure("NEW PASSWORD", { op: "password", old: m.call }), sure("REMOVE", { op: "remove", old: m.call }));
     return row;
   }));
   $("log").replaceChildren(...d.log.map(e => make("div", when(e.at) + "  " + e.who + " " + e.what)));
 }
+function listening() {
+  const on = $("licence").value === info.listen;
+  $("calllabel").textContent = on ? "Username, 3 to 16 letters and numbers" : "Callsign"; $("listennote").hidden = !on; $("txbands").hidden = on;
+}
 function edit(m) {
   old = m ? m.call : null;
   $("title").textContent = m ? "Edit " + m.call : "Add a member";
   $("licence").replaceChildren(...info.licences.map(l => new Option(l, l)));
   $("call").value = m?.call || ""; $("name").value = m?.name || ""; $("licence").value = m?.licence || "Foundation"; $("role").value = m?.role || "member";
-  $("active").checked = m ? m.active : true; $("all").checked = !m?.bands;
+  $("active").checked = m ? m.active : true; $("under18").checked = !!m?.under18; listening(); $("all").checked = !m?.bands;
   ticks("bandlist", m?.bands || []);
   $("bandlist").hidden = $("all").checked; $("result").textContent = ""; $("dlg").showModal();
 }
@@ -70,11 +74,12 @@ async function send(e, body, dialog, key, result) {
   try { show(await call(body)); $(dialog).close(); } catch (e) { $(result).textContent = e.message; }
   $(key).disabled = false;
 }
+$("licence").onchange = listening;
 $("all").onchange = () => $("bandlist").hidden = $("all").checked;
 $("add").onclick = () => edit(null);
 $("cancel").onclick = () => $("dlg").close(); $("rcancel").onclick = () => $("rdlg").close();
 $("rule").onchange = async () => { try { show(await call({ op: "rule", rule: $("rule").value })); } catch (e) { $("note").textContent = e.message; } };
-$("form").onsubmit = e => send(e, { op: "save", old, member: { call: $("call").value, name: $("name").value, licence: $("licence").value, role: $("role").value, active: $("active").checked,
+$("form").onsubmit = e => send(e, { op: "save", old, member: { call: $("call").value, name: $("name").value, licence: $("licence").value, role: $("role").value, active: $("active").checked, under18: $("under18").checked,
   bands: $("all").checked ? null : ticked("bandlist") } }, "dlg", "save", "result");
 $("rform").onsubmit = e => send(e, { op: "radio", radio: { name: $("rname").value, model: $("rmodel").value, host: $("rhost").value, port: $("rport").value, user: $("ruser").value,
   password: $("rpass").value, bands: ticked("rbands"), idle: $("ridle").value } }, "rdlg", "rsave", "rresult");

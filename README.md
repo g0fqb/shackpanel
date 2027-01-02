@@ -116,6 +116,7 @@ If your club runs a ShackPanel website for its radio, you need only its address 
 2. Press **Open** and log in with your callsign. The first time, you choose your own password. That computer then stays logged in for 90 days.
 3. Press **Connect**. If someone else has the radio, it says who. Press **Disconnect** when you have finished.
 
+Without a licence you can still join in: the club can give you a listen only account, with a username in place of a callsign.
 You can only tune to the bands the club allows. Closing the panel also gives the radio back.
 
 **For the club:** the website is in the `club` folder. It keeps the members, the radio's own login, the bands and the log,
