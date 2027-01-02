@@ -34,6 +34,7 @@ You need nothing beforehand, and there is nothing to download from this page.
        irm https://raw.githubusercontent.com/g0fqb/shackpanel/main/windows/install.ps1 | iex
 
 3. Wait for **Done**. It takes a minute or two the first time. New **ShackPanel** icons appear on the Desktop.
+   If you cannot see them, press the Windows key and type `ShackPanel`.
 
 ## Set up your radio
 
