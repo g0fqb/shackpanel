@@ -239,7 +239,7 @@ function markMems() {
 const REGIONS = ["Europe", "Africa", "Americas", "Middle East", "Asia", "Oceania"];
 let listed = null, fetching = false;
 $("stregion").append(...REGIONS.map(r => new Option("Aimed at " + r, r)));
-$("stregion").value = localStorage.stregion ?? "Europe"; $("stenglish").checked = localStorage.stenglish === "1";
+$("stregion").value = localStorage.stregion ?? "Europe"; $("stenglish").checked = localStorage.stenglish === "1"; $("stother").checked = localStorage.stother === "1";
 const reach = hz => !!caps && caps.ranges.some(([a, b]) => hz >= a && hz <= b), allowed = hz => !S.limits || S.limits.some(([a, b]) => hz >= a && hz <= b);
 async function getStations() {
   if (fetching || $("stbox").hidden) return;
@@ -250,15 +250,16 @@ async function getStations() {
 function showStations() {
   if ($("stbox").hidden || !listed) return;
   if (listed.problem) { $("stnote").textContent = listed.problem; $("stlist").replaceChildren(); return; }
+  const other = $("stother").checked; $("stlaw").hidden = !other;
   const words = $("stfind").value.toLowerCase().split(/\s+/).filter(Boolean), region = $("stregion").value, english = $("stenglish").checked;
-  const all = listed.stations.filter(s => reach(s.hz)), may = all.filter(s => allowed(s.hz));
+  const all = listed.stations.filter(s => reach(s.hz) && (other || !s.other)), may = all.filter(s => allowed(s.hz));
   const found = may.filter(s => (!region || s.regions.includes(region)) && (!english || s.lang.includes("English")) &&
     words.every(w => (s.hz / 1000 + " " + s.name + " " + s.lang + " " + s.home + " " + s.to.join(" ")).toLowerCase().includes(w)));
   $("stnote").textContent = all.length && !may.length ? "This club radio is kept to the amateur bands, so it cannot tune to broadcast stations. An administrator can change that on the club website: Radio settings, Listen anywhere."
     : found.length + (found.length === 1 ? " station" : " stations") + " at " + listed.time + " UTC" + (found.length > 300 ? ", showing the first 300" : "") + ". List updated " + (listed.changed || "recently") + (listed.old ? ", for last season: some will have moved" : "") + ".";
   $("stlist").replaceChildren(...found.slice(0, 300).map(s => {
     const b = document.createElement("button"), line = (tag, text) => Object.assign(document.createElement(tag), { textContent: text }); b.className = "key mem"; b.station = s;
-    b.append(line("b", s.name), line("small", s.hz / 1000 + " kHz  " + s.mode + (s.lang ? "  " + s.lang : "")),
+    b.append(line("b", s.name), line("small", s.hz / 1000 + " kHz  " + s.mode + (s.lang ? "  " + s.lang : "") + (s.other ? "  OTHER" : "")),
       line("i", "From " + s.home + (s.to.length ? " to " + s.to.join(", ") : "") + (s.always ? ", all day" : ", until " + s.until) + (s.maybe ? ". Not always on" : "")));
     b.onclick = () => {
       if (!S.online) return toast("Connect to the radio first");
@@ -271,7 +272,7 @@ function showStations() {
 }
 function markStations() {
   $("stations").hidden = !!caps && !caps.ranges.some(([a]) => a < 3e7);
-  const here = !$("stbox").hidden && listed?.stations && S.online && S.freq ? listed.stations.filter(s => Math.abs(s.hz - S.freq) < 1000) : [];
+  const here = !$("stbox").hidden && listed?.stations && S.online && S.freq ? listed.stations.filter(s => ($("stother").checked || !s.other) && Math.abs(s.hz - S.freq) < 1000) : [];
   $("sthere").textContent = here.length ? "Listed on " + here[0].hz / 1000 + " kHz now: " + here.slice(0, 3).map(s => s.name + (s.lang ? " (" + s.lang + ")" : "")).join(", ") + (here.length > 3 ? " and " + (here.length - 3) + " more" : "") : "";
   for (const el of $("stlist").children) el.classList.toggle("on", el.station.hz === S.freq);
 }
@@ -279,6 +280,7 @@ $("stshow").onclick = () => { const on = $("stbox").hidden; $("stbox").hidden = 
 $("stfind").oninput = showStations;
 $("stregion").onchange = () => { localStorage.stregion = $("stregion").value; showStations(); };
 $("stenglish").onchange = () => { localStorage.stenglish = $("stenglish").checked ? "1" : "0"; showStations(); };
+$("stother").onchange = () => { localStorage.stother = $("stother").checked ? "1" : "0"; showStations(); };
 setInterval(getStations, 60000);
 
 function toast(t) { $("toast").textContent = t; $("toast").className = "show"; clearTimeout(toast.t); toast.t = setTimeout(() => $("toast").className = "", 3500); }

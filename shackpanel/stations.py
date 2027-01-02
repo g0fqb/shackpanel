@@ -17,19 +17,21 @@ from .eibi_codes import AREAS, COUNTRIES, LANGUAGES, PARTS
 URL = "http://www.eibispace.de/dx/sked-%s.csv"
 FRESH, RETRY, BIGGEST = 86400, 600, 5_000_000
 DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
-# Only broadcasters and time signals are shown. The list also has ships, aircraft, coastguards and the military, which in
-# the UK and elsewhere are not for the public to listen to, and data, pictures and digital (DRM) that this radio cannot turn into sound.
-SILENT = {"-HF", "-TY", "-EC", "-CW"}
+# Broadcasters and time signals are for anyone. The list also has ships, aircraft, coastguards and the military, which in the UK and
+# elsewhere are not for the public to listen to: those are marked "other", and the panel shows them only when asked, with a notice.
+USELESS = re.compile(r"digital|jammer|rfid", re.I)      # DRM, which the radio cannot decode, and noise
+NOT_SPEECH = {"-CW": "Morse", "-TY": "Teletype or data", "-HF": "Aircraft data", "-TS": "Time signal"}
+STRAYS = re.compile(r"pirate|^wbcq|sedaye|sound of hope|arirang|star-star|voice of korea|xinjiang|rádio casa|birinchi|ballsmacker|indy radio", re.I)   # broadcasters outside the usual bands
 BANDS = [(148_500, 283_500), (526_500, 1_705_500), (2_300_000, 2_500_000), (3_200_000, 3_400_000), (3_900_000, 4_000_000), (4_740_000, 5_100_000),
          (5_730_000, 6_400_000), (7_100_000, 7_900_000), (9_200_000, 9_995_000), (11_500_000, 12_200_000), (13_500_000, 13_900_000),
          (15_030_000, 15_900_000), (17_450_000, 18_000_000), (18_900_000, 19_100_000), (21_450_000, 21_900_000), (25_600_000, 26_100_000)]
-OTHERS = re.compile(r"volmet|meteo|coastg|uscg| wx\b|^cross |aeradio|spy num|squeaky|\bfax\b|rtty|fsk|digital|jammer|rfid|ejercito|navy|maritime|kystradio|^dwd |^V[A-Z]{2} "
+OTHERS = re.compile(r"volmet|meteo|coastg|uscg| wx\b|^cross |aeradio|spy num|squeaky|\bfax\b|rtty|fsk|ejercito|navy|maritime|kystradio|^dwd |^V[A-Z]{2} "
                     r"|^(auckland|brisbane|nadi|new york|piarco|san francisco|santa maria|tahiti|las palmas|arrecife|coruña|cabo |valencia|reykjavik|iceland|gander|tokyo)\b.*", re.I)
 # who a transmission is for, so the panel can leave out what is beamed to the other side of the world
 EUROPE = set("ALB AND AUT AZR BEL BIH BLR BUL CVA CYP CZE D DNK E EST F FIN FRO G GIB GRC HNG HOL HRV I IRL ISL LIE LTU LUX LVA MCO MDA "
              "MDR MKD MLT MNE NOR POL POR ROU S SMR SRB SUI SVK SVN TUR UKR".split())
-REGIONS = [("Europe", lambda c: c.endswith("Eu") or c == "SEE" or c in EUROPE), ("Africa", lambda c: c.endswith("Af")),
-           ("Americas", lambda c: c.endswith("Am") or c in ("Car", "CNA", "ENA", "WNA", "USA", "CAN", "MEX", "B", "ARG")),
+REGIONS = [("Europe", lambda c: c.endswith("Eu") or c in ("SEE", "NAO") or c in EUROPE), ("Africa", lambda c: c.endswith("Af")),
+           ("Americas", lambda c: c.endswith("Am") or c in ("Car", "CNA", "ENA", "WNA", "NAO", "USA", "CAN", "MEX", "B", "ARG")),
            ("Middle East", lambda c: c == "ME"), ("Asia", lambda c: c.endswith("As") or c.endswith("In") or c in ("FE", "SEA", "Tib", "Sib", "CHN", "J", "IND", "KRE", "KOR", "TWN", "INS", "NPL", "AFG")),
            ("Oceania", lambda c: c.endswith("Oc") or c in ("Tas", "AUS", "NZL"))]
 log = logging.getLogger("stations")
@@ -83,13 +85,14 @@ def area(code):
 
 
 class Row:
-    __slots__ = ("hz", "start", "end", "days", "home", "name", "langs", "target", "kind", "first", "last", "listed")
+    __slots__ = ("hz", "start", "end", "days", "home", "name", "langs", "target", "kind", "first", "last", "listed", "other")
 
     def __init__(self, line, summer, begins):
         f = line.split(";")
         khz, times, self.days, self.home, self.name, langs, self.target, _, kind, first, last = [x.strip() for x in f]
         self.hz, self.kind, self.langs = round(float(khz) * 1000), int(kind or 0) % 10, langs.split(",") if langs else []
         a, b = times.split("-")
+        self.other = not self.broadcast()
         self.start, self.end = (int(x[:2]) * 60 + int(x[2:]) for x in (a, b))
         if not 0 < self.hz < 1e9 or not 0 <= self.start <= 1440 or not 0 <= self.end <= 1440:
             raise ValueError(line)
@@ -130,10 +133,14 @@ class Row:
             return self.days
         if "-TS" in self.langs and (self.hz < 100_000 or "RWM" in self.name):
             return "CW"
-        return "USB" if "USB" in self.name else "AM"
+        if "-CW" in self.langs:
+            return "CW"
+        return "USB" if self.other or "USB" in self.name else "AM"
 
     def broadcast(self):
-        return not set(self.langs) & SILENT and ("-TS" in self.langs or not OTHERS.search(self.name) and any(a <= self.hz <= b for a, b in BANDS))
+        if "-TS" in self.langs or STRAYS.search(self.name):
+            return True
+        return not set(self.langs) & set(NOT_SPEECH) and not OTHERS.search(self.name) and any(a <= self.hz <= b for a, b in BANDS)
 
 
 def read(text, code, begins):
@@ -141,7 +148,7 @@ def read(text, code, begins):
     for line in text.splitlines()[1:]:
         try:
             r = Row(line, code[0] == "a", begins)
-            if r.broadcast():
+            if "-EC" not in r.langs and not USELESS.search(r.name):
                 rows.append(r)
         except (ValueError, IndexError):
             bad += bool(line.strip())
@@ -157,9 +164,9 @@ def on_air(rows, now):
         if (sure := r.on_air(now)) is False:
             continue
         e = out.setdefault((r.hz, r.name, tuple(r.langs), r.start, r.end), {
-            "hz": r.hz, "name": r.name, "lang": ", ".join(LANGUAGES.get(x, x) for x in r.langs if not x.startswith("-") or x == "-MX") or ("Time signal" if "-TS" in r.langs else ""),
+            "hz": r.hz, "name": r.name, "lang": ", ".join(LANGUAGES.get(x, x) for x in r.langs if not x.startswith("-") or x == "-MX") or next((NOT_SPEECH[x] for x in r.langs if x in NOT_SPEECH), ""),
             "home": COUNTRIES.get(r.home, r.home), "to": [], "regions": [], "from": f"{r.start // 60 % 24:02}:{r.start % 60:02}", "until": f"{r.end // 60 % 24:02}:{r.end % 60:02}",
-            "always": r.end - r.start == 1440, "mode": r.mode(), "maybe": True})
+            "always": r.end - r.start == 1440, "mode": r.mode(), "other": r.other, "maybe": True})
         e["maybe"] = e["maybe"] and sure is None
         if r.target and area(r.target) not in e["to"]:
             e["to"].append(area(r.target))

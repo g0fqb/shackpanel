@@ -30,7 +30,9 @@ class Rules(unittest.TestCase):
     def test_only_broadcasts(self):
         L = [f"{k};0000-2400;;G;{n};{l};Eu;;1;;" for k, n, l in (("9400", "Radio One", "E"), ("5505", "Shannon Volmet", "E"), ("5598", "Shannon Aeradio A", "E"), ("6210", "Humber Coastguard Wx", "E"), ("6000", "Some Fax", ""), ("4583", "DWD RTTY", "E"), ("9500", "BBC DIGITAL", "E"), ("9510", "A Jammer", "-MX"), ("9520", "X", "-CW"),
                                                         ("8992", "US Air Force Messages", "E"), ("5000", "WWV", "-TS"), ("60", "MSF", "-TS"), ("198", "BBC Radio 4", "E"), ("7490", "WJHR (USB)", "E"))]
-        got = {e["name"]: e["mode"] for e in s.on_air(rows(*L), AT(2027, 1, 2, 9, 0))}; self.assertEqual(got, {"MSF": "CW", "BBC Radio 4": "AM", "WWV": "AM", "WJHR (USB)": "USB", "Radio One": "AM"})
+        L += ["6876;0000-2400;;USA;Various pirates;E;NAm;;1;;", "8825;0000-2400;;IRL;Shannon HFDL;-HF;NAO;;1;;"]; got = s.on_air(rows(*L), AT(2027, 1, 2, 9, 0)); pick = lambda o: {e["name"]: e["mode"] for e in got if e["other"] is o}
+        self.assertEqual(pick(False), {"MSF": "CW", "BBC Radio 4": "AM", "WWV": "AM", "WJHR (USB)": "USB", "Radio One": "AM", "Various pirates": "AM"})
+        self.assertEqual(pick(True), {**{n: "USB" for n in ("Shannon Volmet", "Shannon Aeradio A", "Humber Coastguard Wx", "Some Fax", "DWD RTTY", "US Air Force Messages", "Shannon HFDL")}, "X": "CW"}); self.assertEqual([(e["lang"], e["regions"]) for e in got if "HFDL" in e["name"]], [("Aircraft data", ["Europe", "Americas"])])
 
     def test_what_is_shown(self):
         L = ["6070;0700-2000;;D;Channel 292;D,E;WEu;;1;;", "6070;0700-2000;;D;Channel 292;D,E;ENA;;1;;", "bad line", "x;0700-2000;;D;No;E;Eu;;1;;", "6080;0700-2590;;D;No;E;Eu;;1;;", "6090;0700-2000;;CHN;Far;M;CHN;;1;;"]

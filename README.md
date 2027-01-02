@@ -80,7 +80,9 @@ asked which is in use, so neither button lights until you first press one. The I
 
 Press **SHOW WHAT IS ON NOW**, under the memories, for the broadcast stations scheduled at this moment. Search by name, language or country, and press one to tune to it.
 While the list is open, the panel also names the stations listed on the frequency you are tuned to. They are only scheduled: whether you hear one depends on conditions.
-The list is the [EiBi schedule](http://www.eibispace.de/) by Eike Bierwirth, fetched from his website at most once a day. ShackPanel shows its broadcasters and time signals only.
+The list is the [EiBi schedule](http://www.eibispace.de/) by Eike Bierwirth, fetched from his website at most once a day. ShackPanel shows its broadcasters and time signals.
+Tick *Aircraft, ships and military too* for the rest of the list, marked OTHER. In the UK, Ofcom says receivers can typically only be used for general reception, such as broadcast stations and hobby radio:
+it can be an offence to listen to messages not meant for you without permission, or to pass on what you heard. Other countries have their own rules. You are responsible for how you use those entries.
 A club radio can only tune to them if the club allows *Listen anywhere*, in its website's radio settings.
 
 ## Switch the radio on and off
